@@ -78,6 +78,8 @@ With a stationary robot, power cycle it once. Version 0.1.8 starts client mode s
 
 ### Upgrading an existing Wi-Fi conversion
 
+**Home Assistant app 0.2.0+:** For an already reachable Sumo with the existing enabled conversion, turn on `enable_maintenance` in the app, restart the app, then use the controller’s **Maintenance → WLAN-Startskript aktualisieren** action. It uses the configured Sumo IP and the same installer below. Keep the robot powered and stationary; wait for success before manually restarting it. See [app maintenance guide](../parrot_sumo/DOCS.md#update-the-sumos-wi-fi-scripts-from-home-assistant). The manual CLI below is an alternative and recovery path.
+
 With the robot currently reachable on its LAN address, update the local repository and run:
 
 ```sh

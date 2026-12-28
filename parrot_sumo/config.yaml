@@ -1,7 +1,7 @@
 name: Parrot Jumping Sumo
-version: "0.1.8"
+version: "0.2.0"
 slug: parrot_sumo
-description: Local MQTT control, live camera, native tricks and telemetry for Parrot Jumping Sumo
+description: Local MQTT control, camera-overlay joysticks, native tricks and optional Wi-Fi maintenance for Parrot Jumping Sumo
 url: https://github.com/manuel833/parrot-sumo-ha
 arch:
   - amd64
@@ -10,6 +10,10 @@ startup: application
 boot: auto
 init: true
 host_network: true
+map:
+  - type: homeassistant_config
+    read_only: false
+    path: /ha_config
 services:
   - mqtt:want
 options:
@@ -17,6 +21,7 @@ options:
   enable_drive: false
   enable_jump: false
   enable_tricks: false
+  enable_maintenance: false
   camera_enabled: false
   mjpeg_port: 0
   drive_ms: 450
@@ -30,6 +35,7 @@ schema:
   enable_drive: bool
   enable_jump: bool
   enable_tricks: bool
+  enable_maintenance: bool
   camera_enabled: bool
   mjpeg_port: int(0,65535)
   drive_ms: int(100,700)

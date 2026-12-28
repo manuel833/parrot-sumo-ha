@@ -139,15 +139,16 @@ test('native posture and trick command payloads, manual override and stop',()=>{
 test('controller accepts never-pressed buttons but rejects unavailable buttons and unknown sensors',()=>{
   const fs=require('node:fs'),vm=require('node:vm');
   let Card;
-  const context={HTMLElement:class {},window:{},customElements:{get:()=>null,define:(_name,klass)=>{Card=klass;}}};
+  const context={HTMLElement:class {},window:{},customElements:{get:()=>null,define:(name,klass)=>{if(name==='parrot-sumo-controller')Card=klass;}}};
   vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname,'controller.js'),'utf8'),context);
   const card=Object.create(Card.prototype);
   card._hass={states:{'button.new':{state:'unknown'},'button.blocked':{state:'unavailable'},'button.used':{state:'2026-01-01'},'sensor.test':{state:'unknown'}}};
-  assert.equal(card._available('button.new'),true);
-  assert.equal(card._available('button.blocked'),false);
-  assert.equal(card._available('button.used'),true);
-  assert.equal(card._available('sensor.test'),false);
-  assert.equal(card._available('button.missing'),false);
+  card._ids={stop:'button.new',jump_high:'button.blocked',jump_long:'button.used',battery:'sensor.test',wifi_update:'button.missing'};
+  assert.equal(card._available('stop'),true);
+  assert.equal(card._available('jump_high'),false);
+  assert.equal(card._available('jump_long'),true);
+  assert.equal(card._available('battery'),false);
+  assert.equal(card._available('wifi_update'),false);
 });
 
 test('retry targets a 3s total cycle including attempt time',()=>{
@@ -165,4 +166,48 @@ test('unreachable TCP port skips all alternate discovery variants',async(t)=>{
   s.discover=v=>{attempts++;return original(v);};
   await assert.rejects(s.connect(),e=>e.unreachable&&e.code==='ECONNREFUSED');
   assert.equal(attempts,1);
+});
+
+test('controller discovers renamed siblings by registry unique ID, never another device',()=>{
+  const {resolveDevice,axisValue}=require('./controller');
+  const registry=[
+    {entity_id:'binary_sensor.robot_connected',unique_id:'parrot_sumo_online',device_id:'robot',platform:'mqtt'},
+    {entity_id:'camera.robot_video',unique_id:'parrot_sumo_camera',device_id:'robot',platform:'mqtt'},
+    {entity_id:'text.robot_axes',unique_id:'parrot_sumo_joystick',device_id:'robot',platform:'mqtt'},
+    {entity_id:'button.unrelated',unique_id:'parrot_sumo_stop',device_id:'unrelated',platform:'mqtt'}
+  ];
+  const ids=resolveDevice(registry,'binary_sensor.robot_connected');
+  assert.equal(ids.online,'binary_sensor.robot_connected');
+  assert.equal(ids.camera,'camera.robot_video');
+  assert.equal(ids.joystick,'text.robot_axes');
+  assert.equal(ids.stop,undefined);
+  assert.deepEqual(resolveDevice(registry,'binary_sensor.wrong'),{});
+  assert.equal(resolveDevice([]).online,'binary_sensor.parrot_sumo_online');
+  assert.equal(axisValue(1,100),0);
+  assert.equal(axisValue(50,100),.5);
+  assert.equal(axisValue(-200,100),-1);
+});
+test('proportional commands reject stale, future, malformed or excessive motor inputs',()=>{
+  const {parseDrive}=require('./control');
+  const now=1700000000000;
+  assert.deepEqual(parseDrive('20,-15,'+now,now),{speed:20,turn:-15});
+  assert.deepEqual(parseDrive('0,0,'+now,now),{speed:0,turn:0});
+  for(const payload of ['41,0,'+now,'0,-41,'+now,'a,0,'+now,'20,20,'+(now-1300),'20,20,'+(now+1200),'20,20','20,20,'+now+';reboot'])
+    assert.equal(parseDrive(payload,now),null);
+});
+test('maintenance invokes only the known installer, with validated IP and no shell',async()=>{
+  const {upgradeWifi}=require('./maintenance');
+  const {EventEmitter}=require('node:events');
+  const {PassThrough}=require('node:stream');
+  let launched;
+  const spawnProcess=(binary,args,opts)=>{
+    launched={binary,args,opts};
+    const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();
+    process.nextTick(()=>{child.stdout.write('verified');child.emit('close',0);});return child;
+  };
+  assert.equal(await upgradeWifi('192.0.2.10',{spawnProcess}),'verified');
+  assert.equal(launched.args.at(-2),'upgrade');
+  assert.equal(launched.args.at(-1),'192.0.2.10');
+  assert.equal(launched.opts.shell,undefined);
+  await assert.rejects(upgradeWifi('192.0.2.10; reboot',{spawnProcess}),/Invalid/);
 });

@@ -18,6 +18,7 @@ A local ARSDK 3 to MQTT bridge for the original Jumping Sumo. It runs in Home As
 | `sumo_ip` | `192.168.2.1` | Robot's actual IPv4 address |
 | `enable_drive` | `false` | Allow movement |
 | `enable_tricks` | `false` | Allow posture and native animation commands |
+| `enable_maintenance` | `false` | Allow manual updates of the existing Wi-Fi startup scripts over root Telnet/FTP |
 | `enable_jump` | `false` | Additional opt-in for jumping; requires suitable power, Jumper posture and battery guard |
 | `camera_enabled` | `false` | Enable video reception |
 | `drive_ms` | `450` | Duration of each movement pulse (100–700 ms) |
@@ -37,6 +38,8 @@ Default entity IDs (Home Assistant may assign suffixes if IDs already exist):
 - `sensor.parrot_sumo_battery`, `sensor.parrot_sumo_posture`
 - `camera.parrot_sumo_camera`
 - `number.parrot_sumo_speed` (10–40%)
+- `text.parrot_sumo_joystick` (short-lived proportional drive commands; used by the controller)
+- `button.parrot_sumo_wifi_update`, `sensor.parrot_sumo_wifi_update_status` (opt-in maintenance)
 - `button.parrot_sumo_forward`, `backward`, `left`, `right`, `stop`
 - `button.parrot_sumo_posture_standing`, `posture_jumper`, `posture_kicker`
 - `button.parrot_sumo_jump_high`, `jump_long`
@@ -48,14 +51,31 @@ All abbreviated buttons use the same `button.parrot_sumo_` prefix. Unavailable b
 
 **Option A — built-in cards:** copy [dashboard.yaml](https://github.com/manuel833/parrot-sumo-ha/blob/main/parrot_sumo/dashboard.yaml) into a manual Lovelace card.
 
-**Option B — custom controller:** download [controller.js](https://github.com/manuel833/parrot-sumo-ha/blob/main/parrot_sumo/controller.js) (use GitHub's raw/download button) to Home Assistant's `/config/www/parrot-sumo/controller.js`. Register the URL `/local/parrot-sumo/controller.js?v=1` as a JavaScript module in Settings → Dashboards → Resources. A YAML-mode resource setup must register the same URL under its existing Lovelace resources. Add a manual card:
+**Option B — custom controller (app 0.2.0+):**
+
+1. Start the updated app. It automatically copies its dashboard module into the Home Assistant configuration folder at `www/parrot-sumo/controller.js`. It does not modify dashboards or internal storage.
+2. Register `/local/parrot-sumo/controller.js?v=0.2.0` as a JavaScript module in Settings → Dashboards → Resources (advanced mode may be necessary). If you registered an older version, update its existing URL instead of creating a duplicate. In YAML mode use your existing Lovelace resource configuration.
+3. Edit a dashboard → Add card → **Parrot Sumo Controller** and select the Sumo connection entity. Or use a manual card:
 
 ```yaml
 type: custom:parrot-sumo-controller
-title: Parrot Sumo
+entity: binary_sensor.parrot_sumo_online
 ```
 
-Hard-refresh the dashboard after updating the resource (increment its version query string after replacing the file). The dashboard uses standard MQTT entities, not direct commands to the robot. A held directional button sends short pulses; release, focus loss or STOP requests neutral movement. On a PC use arrows/WASD after focusing the directional pad.
+The card discovers other entities on the same MQTT device from the entity registry (including renamed siblings when registry data is available). The default entity IDs also work on restricted/older frontends. It overlays two independent proportional joysticks on the MQTT camera feed: left for motion, right for steering; both can be held together. Release, blur, hidden tab or STOP requests neutral movement; a firmware-side short command pulse also expires if control is interrupted. Use arrows/WASD while the camera area is focused. MQTT JPEGs update at up to approximately two frames per second, not full-rate video. Keep the controlling browser and HA clocks synchronized to reject delayed drive commands.
+
+If the resource copy fails, download [controller.js](controller.js) manually to `www/parrot-sumo/controller.js`. Clear the frontend cache after updating. No extra HACS repository is required.
+
+## Update the Sumo's Wi-Fi scripts from Home Assistant
+
+For an **existing, enabled Wi-Fi conversion** only (not the initial setup or a full firmware flash):
+
+1. In app configuration enable `enable_maintenance`, then restart the app.
+2. With the robot stationary, reachable and reliably powered, open the controller's **Maintenance** section and confirm **WLAN-Startskript aktualisieren** (or press the matching device button yourself).
+3. Wait for the update status to report success; check the app logs if it fails. Movement is blocked during the update. The fixed, bundled installer uses the configured `sumo_ip`, verifies the existing installation, backs up and stages scripts via Telnet/FTP, and leaves the saved Wi-Fi credentials untouched.
+4. Only after success, manually restart the robot. Disable `enable_maintenance` again when finished. Do not disconnect power or restart the app during the update.
+
+Manual CLI upgrade and recovery instructions remain in the [Wi-Fi guide](../docs/WIFI_SETUP.md). This operation has been tested with mocked transports, not on physical hardware from the app yet.
 
 ## Tricks and jumping
 

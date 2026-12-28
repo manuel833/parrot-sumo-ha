@@ -1,178 +1,305 @@
-/* Parrot Sumo controller card — uses existing HA MQTT entities only. */
+/* Parrot Sumo dashboard controller — MQTT device discovery, 2-axis deadman drive. */
 (() => {
-  const dirs=['forward','left','right','backward'];
-  const tricks=[['posture_standing','Balance','human-handsup'],['posture_jumper','Jumper','arrow-up-bold-box'],['posture_kicker','Kicker','soccer'],['trick_spin','Drehung','rotate-right'],['trick_tap','Klopfen','gesture-tap'],['trick_slow_shake','Wackeln','vibrate'],['trick_metronome','Metronom','metronome'],['trick_ondulation','Welle','wave'],['trick_spiral','Spirale','spiral'],['trick_slalom','Slalom','sine-wave'],['trick_spin_posture','Dreh-Position','rotate-3d-variant'],['trick_spin_jump','Dreh-Sprung','rotate-orbit']];
-  const actions=['stop','jump_high','jump_long',...tricks.map(t=>t[0])];
-  const labels={forward:'Vorwärts',left:'Links',right:'Rechts',backward:'Rückwärts'};
-  const keys={ArrowUp:'forward',ArrowLeft:'left',ArrowRight:'right',ArrowDown:'backward',w:'forward',a:'left',d:'right',s:'backward'};
-  class ParrotSumoController extends HTMLElement {
-    constructor(){
-      super();
-      this.attachShadow({mode:'open'});
-      this._active=null;this._pending=false;this._timer=null;this._pointer=null;
-      this._blur=()=>this._release();this._visibility=()=>{if(document.hidden)this._release();};
-      this._keyUp=e=>{if(keys[e.key]===this._active||keys[e.key.toLowerCase()]===this._active)this._release();};
+  const actions=[
+    ['stop','STOP','stop-circle-outline'],['jump_high','Hochsprung','arrow-up-bold-box-outline'],['jump_long','Weitsprung','arrow-right-bold-box-outline'],
+    ['posture_standing','Balance','human-handsup'],['posture_jumper','Sprungposition','arrow-up-bold-box'],['posture_kicker','Kicker','soccer'],
+    ['trick_spin','Drehung','rotate-right'],['trick_tap','Klopfen','gesture-tap'],['trick_slow_shake','Wackeln','vibrate'],
+    ['trick_metronome','Metronom','metronome'],['trick_ondulation','Welle','wave'],['trick_spiral','Spirale','spiral'],
+    ['trick_slalom','Slalom','sine-wave'],['trick_spin_posture','Dreh-Position','rotate-3d-variant'],['trick_spin_jump','Dreh-Sprung','rotate-orbit'],
+    ['wifi_update','WLAN-Startskript aktualisieren','update']
+  ];
+  const spec={online:'binary_sensor',battery:'sensor',posture:'sensor',speed:'number',camera:'camera',joystick:'text',wifi_update_status:'sensor',
+    ...Object.fromEntries(actions.map(([id])=>[id,'button']))};
+  const names={online:'Verbindung',battery:'Akku',posture:'Position',speed:'Geschwindigkeit',camera:'Kamera',joystick:'Joystick command',
+    wifi_update_status:'WLAN-Update Status',stop:'STOP',jump_high:'Hoch springen',jump_long:'Weit springen',posture_standing:'Aufrichten / Balance',
+    posture_jumper:'Sprungposition',posture_kicker:'Kicker-Position',trick_spin:'Drehung',trick_tap:'Klopfen',trick_slow_shake:'Wackeln',
+    trick_metronome:'Metronom',trick_ondulation:'Welle',trick_spiral:'Spirale',trick_slalom:'Slalom',trick_spin_posture:'Drehung & Position',
+    trick_spin_jump:'Dreh-Sprung',wifi_update:'WLAN-Startskript aktualisieren'};
+  const defaultId=key=>spec[key]+'.parrot_sumo_'+key;
+  const defaultAnchor=defaultId('online');
+  function registryEntries(registry){
+    return Array.isArray(registry)?registry:Object.entries(registry||{}).map(([id,e])=>({...e,entity_id:e.entity_id||id}));
+  }
+  function resolveDevice(registry,anchor=defaultAnchor){
+    const entries=registryEntries(registry),selected=entries.find(e=>e.entity_id===anchor);
+    // Without registry data, only the original default anchor can use default IDs.
+    // Never guess a different robot when the selected entity is unknown.
+    if(!selected?.device_id)return entries.length===0&&anchor===defaultAnchor?Object.fromEntries(Object.keys(spec).map(k=>[k,defaultId(k)])):{};
+    const siblings=entries.filter(e=>e.device_id===selected.device_id&&(!e.platform||e.platform==='mqtt'));
+    if(!siblings.some(e=>e.unique_id==='parrot_sumo_online'||e.entity_id===defaultAnchor||
+      (e.entity_id.startsWith('binary_sensor.')&&e.original_name===names.online)))return {};
+    const result={};
+    for(const key of Object.keys(spec)){
+      const candidates=siblings.filter(e=>e.entity_id.startsWith(spec[key]+'.'));
+      const match=candidates.find(e=>e.unique_id==='parrot_sumo_'+key)||
+        candidates.find(e=>e.entity_id===defaultId(key))||
+        candidates.find(e=>e.original_name===names[key]);
+      if(match)result[key]=match.entity_id;
     }
-    static getStubConfig(){return {title:'Parrot Sumo'};}
+    return result;
+  }
+  function axisValue(delta,radius){
+    const n=Math.max(-1,Math.min(1,delta/Math.max(radius,1)));
+    return Math.abs(n)<.12?0:n;
+  }
+  if(typeof module!=='undefined'&&module.exports){module.exports={resolveDevice,axisValue};return;}
+  const keys={ArrowUp:['speed',1],w:['speed',1],ArrowDown:['speed',-1],s:['speed',-1],ArrowLeft:['turn',-1],a:['turn',-1],ArrowRight:['turn',1],d:['turn',1]};
+  const keyOf=e=>keys[e.key]?e.key:e.key.toLowerCase();
+  class ParrotSumoController extends HTMLElement{
+    constructor(){
+      super();this.attachShadow({mode:'open'});
+      this._ids={};this._axes={speed:0,turn:0};this._pointers=new Map();this._keys=new Set();
+      this._pending=false;this._driving=false;this._stopAfterPending=null;
+      this._releaseAll=()=>this._release();
+      this._visibility=()=>{if(document.hidden)this._release();};
+      this._keyUp=e=>{if(this._keys.delete(keyOf(e)))this._keyboardAxes();};
+    }
+    static getStubConfig(hass){
+      const entry=registryEntries(hass?.entities).find(e=>e.unique_id==='parrot_sumo_online'||e.entity_id===defaultAnchor);
+      return {entity:entry?.entity_id||defaultAnchor};
+    }
+    static getConfigElement(){return document.createElement('parrot-sumo-controller-editor');}
+    getCardSize(){return 10;}
+    getGridOptions(){return {columns:'full',rows:'auto',min_columns:6};}
     setConfig(config){
       this._release();
-      this.config={title:'Parrot Sumo',camera:'camera.parrot_sumo_camera',battery:'sensor.parrot_sumo_battery',online:'binary_sensor.parrot_sumo_online',speed:'number.parrot_sumo_speed',posture:'sensor.parrot_sumo_posture',
-        buttons:Object.fromEntries([...dirs,...actions].map(x=>[x,'button.parrot_sumo_'+x])),...config};
-      this.config.buttons={...Object.fromEntries([...dirs,...actions].map(x=>[x,'button.parrot_sumo_'+x])),...(config.buttons||{})};
-      this._render();this._update();
+      this.config={title:'Parrot Sumo',...config,entity:config.entity||config.online||defaultAnchor};
+      this._ids={};this._registry=[];this._registryTime=0;
+      this._render();this._resolve();this._update();
     }
-    getCardSize(){return 12;}
     connectedCallback(){
-      window.addEventListener('blur',this._blur);
-      window.addEventListener('keyup',this._keyUp);
+      window.addEventListener('blur',this._releaseAll);window.addEventListener('keyup',this._keyUp);
       document.addEventListener('visibilitychange',this._visibility);
-      this._cameraTimer=setInterval(()=>this._refreshCamera(),1000);
+      this._cameraTimer=setInterval(()=>this._refreshCamera(),500);
+      this._registryTimer=setInterval(()=>this._loadRegistry(),15000);
+      this._loadRegistry();
     }
     disconnectedCallback(){
-      this._release();clearInterval(this._cameraTimer);
-      window.removeEventListener('blur',this._blur);
-      window.removeEventListener('keyup',this._keyUp);
+      this._release();clearInterval(this._cameraTimer);clearInterval(this._registryTimer);
+      window.removeEventListener('blur',this._releaseAll);window.removeEventListener('keyup',this._keyUp);
       document.removeEventListener('visibilitychange',this._visibility);
     }
-    set hass(hass){this._hass=hass;this._update();}
-    _state(id){return this._hass?.states?.[id];}
-    _available(id){
-      const s=this._state(id);
-      // HA buttons remain "unknown" until their first press; unavailable is the actual block.
-      return !!s&&s.state!=='unavailable'&&(id.startsWith('button.')||s.state!=='unknown');
+    set hass(hass){
+      this._hass=hass;
+      if(this._hassEntities!==hass.entities){this._hassEntities=hass.entities;this._resolve();}
+      this._loadRegistry();this._update();
     }
-    _online(){return this._state(this.config?.online)?.state==='on';}
+    async _loadRegistry(){
+      if(!this._hass?.callWS||!this.config||this._registryPending||Date.now()-(this._registryTime||0)<15000)return;
+      this._registryPending=true;this._registryTime=Date.now();
+      try{
+        const list=await this._hass.callWS({type:'config/entity_registry/list'});
+        if(Array.isArray(list))this._registry=list;
+        this._resolve();this._update();
+      }catch{this._resolve();this._update();}
+      finally{this._registryPending=false;}
+    }
+    _resolve(){
+      if(!this.config)return;
+      // The frontend's registry can be abbreviated. Prefer the full registry
+      // when available, while allowing current frontend IDs to fill gaps.
+      const current=registryEntries(this._hass?.entities);
+      const full=this._registry||[];
+      const lookup=Object.fromEntries(full.map(e=>[e.entity_id,e]));
+      for(const entry of current)lookup[entry.entity_id]={...lookup[entry.entity_id],...entry};
+      let ids=resolveDevice(Object.values(lookup),this.config.entity);
+      // Older HA frontends expose no full registry to ordinary users. The
+      // original default IDs still work when the default anchor exists.
+      if(!Object.keys(ids).length&&this.config.entity===defaultAnchor&&this._hass?.states?.[defaultAnchor]&&!lookup[defaultAnchor]?.device_id)
+        ids=resolveDevice([],defaultAnchor);
+      // Explicit legacy per-entity overrides remain supported.
+      for(const key of ['online','battery','posture','speed','camera','joystick'])if(this.config[key])ids[key]=this.config[key];
+      for(const [key,value] of Object.entries(this.config.buttons||{}))ids[key]=value;
+      if(this._driving&&this._ids.joystick!==ids.joystick)this._release();
+      this._ids=ids;
+    }
+    _state(key){return this._hass?.states?.[this._ids[key]];}
+    _available(key){const s=this._state(key);return !!s&&s.state!=='unavailable'&&(spec[key]==='button'||spec[key]==='text'||s.state!=='unknown');}
+    _online(){return this._state('online')?.state==='on';}
+    _canDrive(){return this._online()&&this._available('joystick')&&this._state('wifi_update_status')?.state!=='running';}
     _render(){
-      const dir=(id,icon)=>`<button class="direction ${id}" data-dir="${id}" aria-label="${labels[id]}"><ha-icon icon="mdi:${icon}"></ha-icon><small>${labels[id]}</small></button>`;
-      const trick=([id,label,icon])=>`<button id="${id}" type="button"><ha-icon icon="mdi:${icon}"></ha-icon><span>${label}</span></button>`;
+      const btn=([id,label,icon])=>`<button id="${id}" type="button" class="action"><ha-icon icon="mdi:${icon}"></ha-icon><span>${label}</span></button>`;
+      const stick=(axis,label,icon)=>`<div class="stick-group"><div class="stick-caption">${label}</div><div class="stick ${axis}" data-axis="${axis}" role="slider" aria-label="${label}" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0" tabindex="0"><ha-icon class="end first" icon="mdi:${axis==='speed'?'chevron-up':'chevron-left'}"></ha-icon><ha-icon class="end last" icon="mdi:${axis==='speed'?'chevron-down':'chevron-right'}"></ha-icon><div class="knob"><ha-icon icon="mdi:${icon}"></ha-icon></div></div></div>`;
       this.shadowRoot.innerHTML=`
-        <style>
-          :host{display:block;color:var(--primary-text-color);font-family:inherit}
-          ha-card{overflow:hidden;padding:18px;border-radius:20px;box-sizing:border-box}
-          .header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
-          .brand{display:flex;align-items:center;gap:11px;min-width:0}
-          .robot{display:grid;place-items:center;background:color-mix(in srgb,var(--primary-color) 17%,transparent);color:var(--primary-color);width:42px;height:42px;border-radius:13px;flex-shrink:0}
-          h2{font-size:20px;margin:0;font-weight:700;line-height:1.2}.sub{color:var(--secondary-text-color);font-size:12px;margin-top:3px}
-          .connection{display:flex;gap:6px;align-items:center;border:1px solid var(--divider-color);border-radius:20px;padding:7px 10px;font-size:12px;font-weight:600;white-space:nowrap}
-          .dot{width:8px;height:8px;background:#a0a0a0;border-radius:50%}.connection.on .dot{background:#33be78;box-shadow:0 0 0 4px #33be7820}
-          .layout{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:16px}
-          .camera{position:relative;background:#14191c;aspect-ratio:4/3;min-height:180px;border-radius:15px;overflow:hidden;display:grid;place-items:center;color:#fff}
-          .camera img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}.camera img[hidden]{display:none}
-          .placeholder{display:grid;justify-items:center;gap:8px;color:#a8b4bc;font-size:13px;text-align:center;padding:20px}
-          .placeholder ha-icon{--mdc-icon-size:38px}.placeholder[hidden]{display:none}
-          .camlabel{position:absolute;top:10px;left:10px;background:#10171bc9;color:white;font-size:11px;font-weight:600;padding:5px 8px;border-radius:6px}
-          .telemetry{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
-          .stat{background:var(--secondary-background-color);border-radius:12px;padding:12px;min-width:0}
-          .stat-label{color:var(--secondary-text-color);font-size:11px;display:flex;align-items:center;gap:5px}.stat-label ha-icon{--mdc-icon-size:16px}
-          .stat-value{margin-top:5px;font-weight:700;font-size:20px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.stat-value.small{font-size:15px;padding-top:4px}
-          .controls{display:flex;flex-direction:column;gap:13px;min-width:0}.speed{border:1px solid var(--divider-color);border-radius:14px;padding:12px}
-          .speed-head{display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:600}.speed-val{font-size:20px;font-variant-numeric:tabular-nums;color:var(--primary-color)}
-          input[type=range]{width:100%;accent-color:var(--primary-color);margin:10px 0 2px;box-sizing:border-box}.range{display:flex;justify-content:space-between;color:var(--secondary-text-color);font-size:10px}
-          .pad{display:grid;grid-template-columns:repeat(3,1fr);grid-template-areas:". forward ." "left stop right" ". backward .";gap:7px;max-width:330px;width:100%;align-self:center;touch-action:none;user-select:none;outline:none}
-          button{font:inherit;cursor:pointer;border:1px solid var(--divider-color);border-radius:13px;background:var(--secondary-background-color);color:var(--primary-text-color);transition:background .1s,transform .1s;touch-action:none;user-select:none;-webkit-touch-callout:none}
-          button:focus-visible,.pad:focus-visible{outline:2px solid var(--primary-color);outline-offset:3px}button:disabled{opacity:.42;cursor:not-allowed}
-          .direction{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:76px;padding:5px}
-          .direction ha-icon{--mdc-icon-size:30px;color:var(--primary-color)}.direction small{font-size:10px;font-weight:600}
-          .direction.active{background:var(--primary-color);color:var(--text-primary-color,#fff);transform:scale(.97)}.direction.active ha-icon{color:inherit}
-          .forward{grid-area:forward}.left{grid-area:left}.right{grid-area:right}.backward{grid-area:backward}
-          .stop{grid-area:stop;background:#be2839;border-color:#be2839;color:white;font-size:12px;font-weight:800;display:grid;place-content:center;justify-items:center;gap:4px;min-height:76px}.stop ha-icon{--mdc-icon-size:28px}.stop:active{background:#96202e}
-          .jump{display:grid;grid-template-columns:1fr 1fr;gap:8px}.jump button{min-height:43px;display:flex;justify-content:center;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:7px}.jump ha-icon{--mdc-icon-size:19px;color:var(--primary-color)}
-          .trick-section{border-top:1px solid var(--divider-color);padding-top:15px;margin-top:16px}
-          .trick-section h3{margin:0 0 9px;font-size:15px}.trick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
-          .trick-grid button{min-height:54px;padding:8px 4px;display:grid;place-items:center;gap:4px;font-size:11px;font-weight:600;line-height:1.2}
-          .trick-grid ha-icon{--mdc-icon-size:24px;color:var(--primary-color)}
-          .help{margin:0;color:var(--secondary-text-color);text-align:center;font-size:11px;line-height:1.5}.error{color:var(--error-color,#c63040);min-height:0;font-size:12px;text-align:center}.error:empty{display:none}
-          @media(max-width:350px){ha-card{padding:10px}.direction,.stop{min-height:64px}.header h2{font-size:17px}.jump button{font-size:11px}}
-        </style>
-        <ha-card>
-          <div class="header"><div class="brand"><div class="robot"><ha-icon icon="mdi:robot"></ha-icon></div><div><h2 id="title"></h2><div class="sub">Fernsteuerung</div></div></div><div id="connection" class="connection"><i class="dot"></i><span>Offline</span></div></div>
-          <div class="layout">
-            <section><div class="camera"><img id="image" alt="Sumo Kamerabild" hidden><div class="placeholder" id="placeholder"><ha-icon icon="mdi:video-off-outline"></ha-icon><span>Kamera nicht verfügbar</span></div><div class="camlabel">KAMERA</div></div>
-              <div class="telemetry"><div class="stat"><div class="stat-label"><ha-icon icon="mdi:battery"></ha-icon>Akku</div><div class="stat-value" id="battery">–</div></div><div class="stat"><div class="stat-label"><ha-icon icon="mdi:robot-outline"></ha-icon>Position</div><div class="stat-value small" id="posture">–</div></div></div>
-            </section>
-            <section class="controls">
-              <div class="speed"><div class="speed-head"><span>Geschwindigkeit</span><strong class="speed-val" id="speedLabel">–</strong></div><input id="speed" type="range" min="10" max="40" step="5" value="20" aria-label="Geschwindigkeit"><div class="range"><span>10 %</span><span>40 %</span></div></div>
-              <div class="pad" id="pad" tabindex="0" aria-label="Steuerkreuz, Pfeiltasten oder WASD">${dir('forward','arrow-up-bold')}${dir('left','arrow-left-bold')}<button class="stop" id="stop" aria-label="Sofort stoppen"><ha-icon icon="mdi:stop-circle-outline"></ha-icon>STOP</button>${dir('right','arrow-right-bold')}${dir('backward','arrow-down-bold')}</div>
-              <div class="jump"><button id="jump_high"><ha-icon icon="mdi:arrow-up-bold-box-outline"></ha-icon>Hochsprung</button><button id="jump_long"><ha-icon icon="mdi:arrow-right-bold-box-outline"></ha-icon>Weitsprung</button></div>
-              <p class="help">Gedrückt halten zum Fahren · Loslassen zum Stoppen<br>Am PC: Steuerkreuz fokussieren, Pfeiltasten / WASD</p><div class="error" id="error" role="status"></div>
-            </section>
-          </div>
-          <div class="trick-section"><h3>Positionen</h3><div class="trick-grid">${tricks.slice(0,3).map(trick).join('')}</div></div>
-          <div class="trick-section"><h3>Tricks</h3><div class="trick-grid">${tricks.slice(3).map(trick).join('')}</div></div>
-        </ha-card>`;
-      this._el=id=>this.shadowRoot.getElementById(id);
-      this._el('title').textContent=this.config.title;
-      for(const b of this.shadowRoot.querySelectorAll('[data-dir]')){
-        b.addEventListener('pointerdown',e=>{if(e.button!==0||b.disabled)return;e.preventDefault();b.focus();b.setPointerCapture(e.pointerId);this._pointer=e.pointerId;this._start(b.dataset.dir);});
-        for(const ev of ['pointerup','pointercancel','lostpointercapture'])b.addEventListener(ev,e=>{if(this._pointer===e.pointerId)this._release();});
-        b.addEventListener('pointermove',e=>{if(this._pointer!==e.pointerId)return;const r=b.getBoundingClientRect();if(e.clientX<r.left-12||e.clientX>r.right+12||e.clientY<r.top-12||e.clientY>r.bottom+12)this._release();});
-        b.addEventListener('contextmenu',e=>e.preventDefault());
-        b.addEventListener('click',e=>{if(e.detail===0&&!this._active&&!b.disabled){this._start(b.dataset.dir);setTimeout(()=>this._release(),220);}});
+      <style>
+      :host{display:block;color:var(--primary-text-color);font-family:inherit}
+      *{box-sizing:border-box}ha-card{overflow:hidden;padding:15px;container-type:inline-size}
+      header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+      .brand{display:flex;align-items:center;gap:10px;min-width:0}.brand>ha-icon{color:var(--primary-color);--mdc-icon-size:28px}
+      h2{margin:0;font-size:19px;line-height:1.2;font-weight:700;overflow:hidden;text-overflow:ellipsis}
+      .status{font-size:12px;display:flex;align-items:center;gap:6px;white-space:nowrap}.dot{width:8px;height:8px;background:#a0a0a0;border-radius:50%}
+      .status.on .dot{background:#39c982;box-shadow:0 0 0 3px #39c98224}.status .battery{margin-left:5px;font-weight:700}
+      .stage{position:relative;overflow:hidden;isolation:isolate;border-radius:15px;background:#111b24;aspect-ratio:16/10;min-height:240px;color:#fff;outline:none}
+      .stage:focus-visible{outline:2px solid var(--primary-color);outline-offset:3px}
+      .stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:0}
+      .stage img[hidden]{display:none}.stage:after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,#07101955 0%,transparent 35%,transparent 45%,#071019a6 100%);z-index:0}
+      .empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:8px;padding:24px;text-align:center;color:#a6b1bb;font-size:12px}
+      .empty[hidden]{display:none}.empty ha-icon{--mdc-icon-size:32px}
+      .overlay-top{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:center;z-index:1}
+      .live,.posture{background:#101820c9;color:#fff;border:1px solid #ffffff27;padding:5px 8px;border-radius:8px;font-size:11px;font-weight:600;white-space:nowrap}
+      .live.on:before{content:'●';color:#ff625e;margin-right:6px}.joysticks{position:absolute;bottom:12px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-end;z-index:2}
+      .stick-group{display:grid;justify-items:center;gap:6px}.stick-caption{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;text-shadow:0 1px 5px #000}
+      .stick{--size:clamp(82px,25cqw,136px);position:relative;width:var(--size);height:var(--size);border-radius:50%;border:1.5px solid #ffffff70;background:#10202db0;touch-action:none;user-select:none;-webkit-touch-callout:none;outline:none;cursor:grab}
+      .stick[aria-disabled=true]{opacity:.45;cursor:not-allowed}.stick:focus-visible{outline:2px solid white}.stick.active{border-color:#60dfc2;background:#133e42c9}
+      .knob{position:absolute;left:50%;top:50%;width:45%;height:45%;border-radius:50%;background:#c9e8e4;color:#12333c;display:grid;place-items:center;transform:translate(-50%,-50%);pointer-events:none;box-shadow:0 4px 15px #0006}
+      .knob ha-icon{--mdc-icon-size:20px}.end{position:absolute;color:#fff9;--mdc-icon-size:19px;pointer-events:none}
+      .speed .first{top:3px;left:50%;transform:translateX(-50%)}.speed .last{bottom:3px;left:50%;transform:translateX(-50%)}
+      .turn .first{left:3px;top:50%;transform:translateY(-50%)}.turn .last{right:3px;top:50%;transform:translateY(-50%)}
+      button{font:inherit;cursor:pointer;border:1px solid var(--divider-color);border-radius:11px;background:var(--secondary-background-color);color:var(--primary-text-color);padding:10px;touch-action:manipulation}
+      button:disabled{opacity:.42;cursor:not-allowed}button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
+      .stop{align-self:flex-end;background:#ad2739;color:white;font-size:12px;font-weight:800;border:1px solid #ffffff4a;display:grid;place-items:center;gap:4px;padding:8px 10px}
+      .stop ha-icon{--mdc-icon-size:24px}
+      .speed-control{display:flex;align-items:center;gap:10px;margin:12px 0}.speed-control label{font-size:12px;font-weight:600;white-space:nowrap}.speed-control input{flex:1;min-width:30px;accent-color:var(--primary-color)}.speed-value{font-size:14px;font-weight:700;min-width:40px;text-align:right}
+      .primary-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.action{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;font-size:12px;font-weight:600}
+      .action ha-icon{--mdc-icon-size:21px;color:var(--primary-color);flex-shrink:0}.section-title{font-size:13px;font-weight:650;margin:13px 0 7px}
+      .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.grid .action{flex-direction:column;min-height:58px;padding:7px 3px;font-size:11px;line-height:1.2;overflow-wrap:anywhere}
+      details{border-top:1px solid var(--divider-color);margin-top:14px;padding-top:10px;font-size:12px}summary{cursor:pointer;font-weight:600}.maintenance-body{display:grid;gap:7px;margin-top:8px}.maintenance-state,.hint{color:var(--secondary-text-color);font-size:11px;line-height:1.4;margin:0}
+      .error{color:var(--error-color,#c63040);font-size:12px;margin:5px 0}.error:empty{display:none}
+      @container(max-width:350px){ha-card{padding:10px}.stage{aspect-ratio:4/3;min-height:216px}.joysticks{left:8px;right:8px;bottom:8px}.stick{--size:78px}.stop{font-size:10px;padding:6px}.status{gap:4px}h2{font-size:16px}}
+      </style>
+      <ha-card>
+        <header><div class="brand"><ha-icon icon="mdi:gamepad-variant-outline"></ha-icon><h2 id="title"></h2></div><div class="status" id="status"><i class="dot"></i><span id="connection">Offline</span><ha-icon icon="mdi:battery"></ha-icon><span class="battery" id="battery">–</span></div></header>
+        <section class="stage" id="stage" tabindex="0" aria-label="Kamera und Fahrsteuerung. Pfeiltasten oder WASD.">
+          <img id="image" alt="Sumo Kamerabild" hidden><div class="empty" id="empty"><ha-icon icon="mdi:video-off-outline"></ha-icon><span>Kamera nicht verfügbar</span></div>
+          <div class="overlay-top"><span id="live" class="live">KAMERA</span><span id="posture" class="posture">Position –</span></div>
+          <div class="joysticks">${stick('speed','Fahren','arrow-up-down')}<button id="stop" class="stop" type="button"><ha-icon icon="mdi:stop-circle-outline"></ha-icon>STOP</button>${stick('turn','Lenken','arrow-left-right')}</div>
+        </section>
+        <div class="speed-control"><label for="speed">Tempo</label><input id="speed" type="range" min="10" max="40" step="5" value="20"><span class="speed-value" id="speedLabel">–</span></div>
+        <div class="primary-actions">${actions.slice(1,3).map(btn).join('')}</div>
+        <div class="section-title">Positionen</div><div class="grid">${actions.slice(3,6).map(btn).join('')}</div>
+        <div class="section-title">Tricks</div><div class="grid">${actions.slice(6,-1).map(btn).join('')}</div>
+        <details><summary>Wartung</summary><div class="maintenance-body">${btn(actions.at(-1))}<p class="maintenance-state" id="maintenanceStatus">–</p><p class="hint">Nur bei stabiler Stromversorgung. Bestehende WLAN-Daten bleiben erhalten; nach erfolgreichem Update manuell neu starten.</p></div></details>
+        <p id="error" class="error" role="status"></p><p class="hint">Joysticks halten · Loslassen stoppt · Pfeiltasten / WASD bei fokussierter Kamera</p>
+      </ha-card>`;
+      this._el=id=>this.shadowRoot.getElementById(id);this._el('title').textContent=this.config.title;
+      for(const stick of this.shadowRoot.querySelectorAll('.stick')){
+        const axis=stick.dataset.axis;
+        stick.addEventListener('pointerdown',e=>{
+          if(e.button!==0||!this._canDrive()||this._pointers.has(axis))return;
+          e.preventDefault();this._keys.clear();this._pointers.set(axis,e.pointerId);stick.setPointerCapture(e.pointerId);this._pointerAxis(stick,e);
+        });
+        stick.addEventListener('pointermove',e=>{if(this._pointers.get(axis)===e.pointerId)this._pointerAxis(stick,e);});
+        for(const event of ['pointerup','pointercancel','lostpointercapture'])stick.addEventListener(event,e=>{
+          if(this._pointers.get(axis)!==e.pointerId)return;this._pointers.delete(axis);this._axes[axis]=0;this._changed();
+        });
+        stick.addEventListener('contextmenu',e=>e.preventDefault());
       }
-      this._el('pad').addEventListener('keydown',e=>{const d=keys[e.key]||keys[e.key.toLowerCase()];if(d){e.preventDefault();if(!e.repeat&&!this._active)this._start(d);}else if(e.key==='Escape'||(e.key===' '&&e.target===this._el('pad'))){e.preventDefault();this._release(true);}});
-      this._el('pad').addEventListener('focusout',e=>{if(!this._el('pad').contains(e.relatedTarget))this._release();});
+      this._el('stage').addEventListener('keydown',e=>{
+        if(e.key==='Escape'||(e.key===' '&&e.target===this._el('stage'))){e.preventDefault();this._release(true);return;}
+        const key=keyOf(e);if(!keys[key]||!this._canDrive()||this._pointers.size)return;
+        e.preventDefault();this._keys.add(key);this._keyboardAxes();
+      });
+      this._el('stage').addEventListener('focusout',e=>{if(!this._el('stage').contains(e.relatedTarget)&&this._keys.size)this._release();});
       this._el('stop').addEventListener('click',()=>this._release(true));
-      for(const id of ['jump_high','jump_long'])this._el(id).addEventListener('click',()=>{if(this._active||this._pending)return;if(window.confirm('Sprung wirklich auslösen? Nur bei freier Umgebung und intaktem Akku.'))this._press(id).catch(e=>this._error(e));});
-      for(const [id,label] of tricks)this._el(id).addEventListener('click',()=>{
-        if(this._active||this._pending||!this._available(this.config.buttons[id]))return;
-        if(!window.confirm(label+' auslösen? Nur bei freier Umgebung und intaktem Akku.'))return;
-        this._press(id).catch(e=>this._error(e));
+      for(const [id,label] of actions.slice(1))this._el(id).addEventListener('click',async()=>{
+        if(this._driving||this._pending||!this._available(id))return;
+        const message=id==='wifi_update'?'WLAN-Startskript aktualisieren? Sumo steht still, Stromversorgung ist stabil. Kein automatischer Neustart.':label+' auslösen? Nur bei freier Umgebung und intaktem Akku.';
+        if(!window.confirm(message))return;try{await this._press(id);}catch(e){this._error(e);}
       });
       this._el('speed').addEventListener('input',e=>{this._el('speedLabel').textContent=e.target.value+' %';});
-      this._el('speed').addEventListener('change',e=>{if(this._available(this.config.speed))this._hass.callService('number','set_value',{entity_id:this.config.speed,value:Number(e.target.value)}).catch(e=>this._error(e));});
-      this._el('image').addEventListener('load',()=>{if(!this._available(this.config.camera))return;this._el('image').hidden=false;this._el('placeholder').hidden=true;});
-      this._el('image').addEventListener('error',()=>{this._el('image').hidden=true;this._el('placeholder').hidden=false;});
+      this._el('speed').addEventListener('change',e=>{if(this._available('speed'))this._hass.callService('number','set_value',{entity_id:this._ids.speed,value:Number(e.target.value)}).catch(e=>this._error(e));});
+      const image=this._el('image');
+      image.addEventListener('load',()=>{this._cameraPending=0;if(!this._available('camera'))return;image.hidden=false;this._el('empty').hidden=true;this._el('live').textContent='LIVE';this._el('live').classList.add('on');});
+      image.addEventListener('error',()=>{this._cameraPending=0;this._hideCamera();});
     }
-    _error(e){if(this._el)this._el('error').textContent=e?.message||String(e);}
-    _update(){
-      if(!this._el||!this.config)return;
-      const online=this._online();const connection=this._el('connection');
-      connection.classList.toggle('on',online);connection.querySelector('span').textContent=online?'Verbunden':'Offline';
-      const bat=this._state(this.config.battery);this._el('battery').textContent=this._available(this.config.battery)?bat.state+' %':'–';
-      this._el('posture').textContent=this._available(this.config.posture)?this._state(this.config.posture).state:'–';
-      const speed=this._el('speed');
-      speed.disabled=!online||!this._available(this.config.speed);
-      if(this._available(this.config.speed)&&this.shadowRoot.activeElement!==speed){speed.value=this._state(this.config.speed).state;this._el('speedLabel').textContent=speed.value+' %';}
-      else if(!this._available(this.config.speed))this._el('speedLabel').textContent='–';
-      for(const b of this.shadowRoot.querySelectorAll('[data-dir]')){b.disabled=!online||!this._available(this.config.buttons[b.dataset.dir]);b.classList.toggle('active',this._active===b.dataset.dir);}
-      for(const id of actions)this._el(id).disabled=!online||!this._available(this.config.buttons[id]);
-      if(this._active&&(!online||!this._available(this.config.buttons[this._active])))this._release();
-      if(!this._available(this.config.camera)){this._el('image').hidden=true;this._el('placeholder').hidden=false;}
-      else if(!this._el('image').getAttribute('src'))this._refreshCamera();
+    _pointerAxis(stick,e){
+      const axis=stick.dataset.axis,r=stick.getBoundingClientRect();
+      const delta=axis==='speed'?r.top+r.height/2-e.clientY:e.clientX-r.left-r.width/2;
+      this._axes[axis]=axisValue(delta,(axis==='speed'?r.height:r.width)*.35);this._changed();
     }
-    _refreshCamera(){
-      if(!this._el||!this._available(this.config?.camera)||document.hidden)return;
-      const pic=this._state(this.config.camera)?.attributes?.entity_picture;
-      if(!pic||!pic.startsWith('/'))return;
-      this._el('image').src=pic+(pic.includes('?')?'&':'?')+'_sumo='+Date.now();
+    _keyboardAxes(){
+      if(this._pointers.size)return;
+      this._axes={speed:0,turn:0};
+      for(const key of this._keys){const [axis,n]=keys[key];this._axes[axis]+=n;}
+      for(const axis of ['speed','turn'])this._axes[axis]=Math.max(-1,Math.min(1,this._axes[axis]));
+      this._changed();
     }
-    _press(id){
-      const entity=this.config.buttons[id];
-      if(!this._available(entity))return Promise.reject(new Error('Steuerung nicht verfügbar'));
-      return Promise.resolve(this._hass.callService('button','press',{entity_id:entity}));
+    _changed(){
+      this._drawSticks();
+      if(!this._canDrive()||(!this._axes.speed&&!this._axes.turn)){if(this._driving)this._releaseDrive();return;}
+      if(!this._driving){this._driving=true;this._el('error').textContent='';this._pulse();}
     }
-    _start(dir){
-      if(this._active||this._pending||!this._online()||!this._available(this.config.buttons[dir]))return;
-      this._el('error').textContent='';this._active=dir;this._update();this._pulse();
-    }
-    async _pulse(){
-      if(!this._active||this._pending||document.hidden)return;
-      const dir=this._active;this._pending=true;
-      try{await this._press(dir);}
-      catch(e){this._error(e);this._release();}
-      finally{
-        this._pending=false;
-        if(this._active===dir)this._timer=setTimeout(()=>this._pulse(),180);
-        else if(!this._active)this._press('stop').catch(()=>{});
+    _drawSticks(){
+      if(!this._el)return;
+      for(const stick of this.shadowRoot.querySelectorAll('.stick')){
+        const axis=stick.dataset.axis,n=this._axes[axis]||0,px=n*stick.clientWidth*.25;
+        stick.classList.toggle('active',n!==0);stick.setAttribute('aria-valuenow',String(Math.round(n*100)));
+        stick.querySelector('.knob').style.transform=`translate(calc(-50% + ${axis==='turn'?px:0}px),calc(-50% + ${axis==='speed'?-px:0}px))`;
       }
     }
+    async _pulse(){
+      if(!this._driving||this._pending||!this._canDrive()||document.hidden)return;
+      const max=Math.min(40,Math.max(10,Number(this._state('speed')?.state)||20));
+      const v=[Math.round(this._axes.speed*max),Math.round(this._axes.turn*max),Date.now()].join(',');
+      this._pending=true;
+      try{await this._hass.callService('text','set_value',{entity_id:this._ids.joystick,value:v});}
+      catch(e){this._error(e);this._release();}
+      finally{
+        if(this._stopAfterPending){const entity_id=this._stopAfterPending;this._stopAfterPending=null;await this._hass.callService('button','press',{entity_id}).catch(()=>{});}
+        this._pending=false;
+        if(this._driving)this._timer=setTimeout(()=>this._pulse(),100);
+      }
+    }
+    _releaseDrive(force=false){
+      const was=this._driving;this._driving=false;clearTimeout(this._timer);
+      if(was||force){if(this._pending)this._stopAfterPending=this._ids.stop;this._press('stop').catch(()=>{});}
+    }
     _release(force=false){
-      const was=this._active;this._active=null;this._pointer=null;clearTimeout(this._timer);
-      if((was||force)&&this.config&&this._hass)this._press('stop').catch(e=>this._error(e));
-      if(was)this._update();
+      this._pointers.clear();this._keys.clear();this._axes={speed:0,turn:0};this._releaseDrive(force);this._drawSticks();
+    }
+    _press(id){
+      if(!this._available(id)||!this._hass)return Promise.reject(Error('Steuerung nicht verfügbar'));
+      return Promise.resolve(this._hass.callService('button','press',{entity_id:this._ids[id]}));
+    }
+    _error(e){if(this._el)this._el('error').textContent=e?.message||String(e);}
+    _hideCamera(){
+      if(!this._el)return;this._el('image').hidden=true;this._el('empty').hidden=false;
+      this._el('live').textContent='KAMERA';this._el('live').classList.remove('on');
+    }
+    _refreshCamera(){
+      if(!this._el||document.hidden||!this._available('camera'))return;
+      if(this._cameraPending&&Date.now()-this._cameraPending<2500)return;
+      const pic=this._state('camera')?.attributes?.entity_picture;
+      if(!pic||!pic.startsWith('/')||pic.startsWith('//'))return;
+      this._cameraPending=Date.now();
+      this._el('image').src=pic+(pic.includes('?')?'&':'?')+'_sumo='+Date.now();
+    }
+    _update(){
+      if(!this._el||!this.config)return;
+      const online=this._online();this._el('status').classList.toggle('on',online);
+      this._el('connection').textContent=online?'Online':'Offline';
+      this._el('battery').textContent=this._available('battery')?this._state('battery').state+' %':'–';
+      this._el('posture').textContent=this._available('posture')?this._state('posture').state:'Position –';
+      const slider=this._el('speed');slider.disabled=!online||!this._available('speed');
+      if(this._available('speed')&&this.shadowRoot.activeElement!==slider){slider.value=this._state('speed').state;this._el('speedLabel').textContent=slider.value+' %';}
+      else if(!this._available('speed'))this._el('speedLabel').textContent='–';
+      const canDrive=this._canDrive();
+      for(const stick of this.shadowRoot.querySelectorAll('.stick'))stick.setAttribute('aria-disabled',String(!canDrive));
+      if(!canDrive&&this._driving)this._release();
+      for(const [id] of actions)this._el(id).disabled=!online||!this._available(id);
+      const maintenance=this._state('wifi_update_status')?.state;
+      this._el('maintenanceStatus').textContent=({idle:this._available('wifi_update')?'Bereit für manuelles WLAN-Update.':'App-Option enable_maintenance aktivieren, um ein Update zu erlauben.',running:'Update läuft – nicht ausschalten.',success:'Update erfolgreich. Sumo jetzt bei stabiler Versorgung neu starten.',failed:'Update fehlgeschlagen. App-Protokoll prüfen, nicht ungeprüft neu starten.'})[maintenance]||'Wartungsfunktion benötigt App v0.2.0 oder neuer.';
+      if(!this._available('camera'))this._hideCamera();else if(!this._el('image').getAttribute('src'))this._refreshCamera();
+      if(online&&!this._ids.joystick)this._error('Joystick-Entität fehlt. App ab Version 0.2.0 aktualisieren.');
+    }
+  }
+  class Editor extends HTMLElement{
+    setConfig(config){this.config={...config};this._render();}
+    set hass(hass){this._hass=hass;if(this.picker)this.picker.hass=hass;}
+    _render(){
+      if(!this.picker){
+        this.picker=document.createElement('ha-entity-picker');this.picker.label='Sumo-Verbindungsentität';this.picker.includeDomains=['binary_sensor'];
+        this.picker.addEventListener('value-changed',e=>{
+          const entity=e.detail?.value;if(!entity)return;this.config={...this.config,entity};
+          this.dispatchEvent(new CustomEvent('config-changed',{detail:{config:this.config},bubbles:true,composed:true}));
+        });
+        this.append(this.picker);
+      }
+      this.picker.hass=this._hass;this.picker.value=this.config.entity||defaultAnchor;
     }
   }
   if(!customElements.get('parrot-sumo-controller'))customElements.define('parrot-sumo-controller',ParrotSumoController);
+  if(!customElements.get('parrot-sumo-controller-editor'))customElements.define('parrot-sumo-controller-editor',Editor);
   window.customCards=window.customCards||[];
-  if(!window.customCards.some(x=>x.type==='parrot-sumo-controller'))window.customCards.push({type:'parrot-sumo-controller',name:'Parrot Sumo Controller',description:'Fernsteuerung mit Kamera, Steuerkreuz, Positionen und Tricks'});
+  if(!window.customCards.some(x=>x.type==='parrot-sumo-controller'))window.customCards.push({type:'parrot-sumo-controller',name:'Parrot Sumo Controller',description:'Live-Kamera, zwei Joysticks, Tricks und WLAN-Update. Eine Entität auswählen.'});
 })();

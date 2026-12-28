@@ -57,7 +57,9 @@ Bei nicht erreichbarem LAN den automatischen AP-Rückfall abwarten (bei älteren
 
 ## Bestehenden WLAN-Umbau beschleunigen
 
-Wenn der Sumo bereits im Heimnetz erreichbar ist:
+Ab App-Version 0.2.0 geht das direkt in Home Assistant: In der App-Konfiguration `enable_maintenance: true` aktivieren und die App neu starten. Im Controller unter **Wartung** das WLAN-Startskript aktualisieren und das Ergebnis abwarten. Die App verwendet automatisch die konfigurierte Sumo-IP. Die Zugangsdaten bleiben unverändert, Fahrbefehle sind währenddessen gesperrt. Erst nach Erfolg bei stabiler Stromversorgung manuell neu starten. Danach die Wartungsfreigabe wieder deaktivieren.
+
+Alternativ über den Mac (bereits erreichbarer Sumo):
 
 ```sh
 git pull
@@ -71,7 +73,14 @@ Aus dem Repository-Stammverzeichnis ausführen. SSID und Passwort bleiben erhalt
 
 Die App startet standardmäßig ohne Fahr-, Sprung- und Trickfreigabe. Erst mit sicherer Stromversorgung und freier Umgebung einzeln aktivieren.
 
-Für den Controller: [controller.js](../parrot_sumo/controller.js) als Dashboard-Ressource einbinden und [controller.yaml](../parrot_sumo/controller.yaml) als manuelle Karte hinzufügen. Alternativ die Standardkarte [dashboard.yaml](../parrot_sumo/dashboard.yaml) nutzen.
+Die App kopiert den Controller ab 0.2.0 automatisch in den Home-Assistant-Konfigurationsordner. In **Einstellungen → Dashboards → Ressourcen** einmal die JavaScript-Modul-Ressource `/local/parrot-sumo/controller.js?v=0.2.0` hinzufügen (bei einer alten Ressource nur die URL aktualisieren). Danach im Dashboard den Parrot Sumo Controller wählen oder diese Karte anlegen:
+
+```yaml
+type: custom:parrot-sumo-controller
+entity: binary_sensor.parrot_sumo_online
+```
+
+Die Karte erkennt die übrigen Entitäten desselben MQTT-Geräts selbstständig und bietet Kamera, Fahr-/Lenk-Joysticks, Stopptaste, Akku, Positionen, Sprünge, Tricks und Wartung. Beide Joysticks können gleichzeitig benutzt werden. Die Kamera nutzt MQTT-Einzelbilder (bis ca. 2 Bilder/s). Alternativ die Standardkarte [dashboard.yaml](../parrot_sumo/dashboard.yaml) nutzen.
 
 Siehe [vollständige App-Dokumentation](../parrot_sumo/DOCS.md) für Konfiguration, MJPEG-Stream und Fehlerbehebung.
 

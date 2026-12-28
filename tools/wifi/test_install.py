@@ -68,6 +68,30 @@ class WifiConfigTests(unittest.TestCase):
             self.assertIn("stock AP active for this boot", (root / "data/sumo-peap.log").read_text())
             self.assertTrue((root / "data/sumo-peap-enabled").exists())
 
+    def test_upgrade_verifies_staged_scripts_before_replacing_hook(self):
+        from unittest.mock import MagicMock
+        files = {name: b"old script" for name in
+                 ("connect.sh", "clientmode.script", "start-hook.sh")}
+        ftp = MagicMock()
+        ftp.__enter__.return_value = ftp
+        ftp.retrbinary.side_effect = lambda cmd, callback: callback(files[cmd.split(" ", 1)[1]])
+        ftp.storbinary.side_effect = lambda cmd, file: files.__setitem__(cmd.split(" ", 1)[1], file.read())
+        calls = []
+        with patch.object(install, "open_sumo", return_value=MagicMock()), \
+             patch.object(install, "verify"), \
+             patch.object(install.ftplib, "FTP", return_value=ftp), \
+             patch.object(install, "call", side_effect=lambda t, command: calls.append(command)):
+            install.upgrade("192.0.2.10")
+        self.assertEqual(files["connect.sh.previous"], b"old script")
+        self.assertEqual(files["connect.sh.new"], install.CONNECT.encode())
+        self.assertEqual(files["start-hook.sh.new"], install.STARTUP.encode())
+        moves = [c for c in calls if c.startswith("mv ")]
+        self.assertEqual(len(moves), 3)
+        self.assertTrue(moves[-1].endswith("/start-hook.sh"))
+        self.assertLess(max(i for i, c in enumerate(calls) if c.startswith("sh -n ")),
+                        min(i for i, c in enumerate(calls) if c.startswith("mv ")))
+        self.assertFalse(any(c.startswith(("rm -f " + install.CONF, "cat " + install.CONF)) for c in calls))
+
     def test_no_default_lan_address_or_ssid_required_for_confirmation(self):
         for action in ["confirm", "retry-auto"]:
             with patch("sys.argv", ["install.py", action]):

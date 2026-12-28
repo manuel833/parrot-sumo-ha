@@ -1,2 +1,2 @@
 type: custom:parrot-sumo-controller
-title: Parrot Sumo
+entity: binary_sensor.parrot_sumo_online

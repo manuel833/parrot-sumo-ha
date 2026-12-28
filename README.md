@@ -21,11 +21,12 @@
 | Feature | What it does |
 |---|---|
 | Local control | Forward, reverse, turn, stop and adjustable speed |
-| Controller dashboard | Hold-to-drive, STOP, keyboard control (arrows/WASD), telemetry |
+| Controller dashboard | Two proportional joysticks over the camera, STOP, keyboard control and automatic device-entity discovery |
 | Native movements | Balance, Jumper and Kicker posture; nine firmware animations |
 | Camera | MQTT JPEG snapshots; optional MJPEG endpoint for compatible clients |
 | Telemetry | Battery, posture and connection status via MQTT discovery |
 | Reconnect | Automatic recovery after robot power-off with bounded retry intervals |
+| Wi-Fi maintenance | Opt-in update of the existing Wi-Fi scripts using the app’s configured IP |
 | Privacy | No cloud service or Parrot account required |
 
 ## 1. Install the Home Assistant app
@@ -54,7 +55,14 @@ The robot must have an intact, suitable battery and a safe test area before enab
 
 ## 4. Add the controller dashboard
 
-Use the built-in card in [dashboard.yaml](parrot_sumo/dashboard.yaml), or install the optional [controller.js](parrot_sumo/controller.js) custom card for hold-to-drive, video, posture and trick buttons. See [dashboard installation](parrot_sumo/DOCS.md#controller-dashboard).
+The app installs the custom controller module automatically. Register `/local/parrot-sumo/controller.js?v=0.2.0` once as a dashboard JavaScript module, then add the controller from the card picker or use:
+
+```yaml
+type: custom:parrot-sumo-controller
+entity: binary_sensor.parrot_sumo_online
+```
+
+Select just the connection entity: the controller finds its camera, telemetry, controls and maintenance entities on the same device. The [built-in cards](parrot_sumo/dashboard.yaml) remain available. See [dashboard installation](parrot_sumo/DOCS.md#controller-dashboard) and [Wi-Fi maintenance](parrot_sumo/DOCS.md#update-the-sumos-wi-fi-scripts-from-home-assistant).
 
 ## Compatibility and status
 

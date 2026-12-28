@@ -2,19 +2,23 @@
 const fs=require('node:fs');
 const http=require('node:http');
 const net=require('node:net');
+const path=require('node:path');
+const {parseDrive}=require('./control');
+const {upgradeWifi}=require('./maintenance');
 const mqtt=require('mqtt');
 const {Sumo,retryDelay}=require('./transport');
-const VERSION='0.1.8', ID='parrot_sumo', BASE='parrot_sumo';
+const VERSION='0.2.0', ID='parrot_sumo', BASE='parrot_sumo';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,enable_tricks:false,camera_enabled:false,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
+const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,enable_tricks:false,enable_maintenance:false,camera_enabled:false,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
 if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
 if(!Number.isInteger(cfg.drive_ms)||cfg.drive_ms<100||cfg.drive_ms>700)throw Error('drive_ms: 100–700');
 if(!Number.isInteger(cfg.mjpeg_port)||cfg.mjpeg_port<0||cfg.mjpeg_port>65535)throw Error('mjepg_port ungültig');
 let mqttClient, exiting=false, online=false, speed=20, battery=null, posture=null, alert=null, lastFrame=0, lastPub=0, jpeg=null;
+let maintaining=false, maintenanceStatus='idle';
 const streams=new Set(), retained=new Map();
 const postures={posture_standing:[0,'Aufrichten / Balance','mdi:human-handsup'],posture_jumper:[1,'Sprungposition','mdi:arrow-up-bold-box'],posture_kicker:[2,'Kicker-Position','mdi:soccer']};
 const tricks={trick_spin:[1,'Drehung','mdi:rotate-right'],trick_tap:[2,'Klopfen','mdi:gesture-tap'],trick_slow_shake:[3,'Wackeln','mdi:vibrate'],trick_metronome:[4,'Metronom','mdi:metronome'],trick_ondulation:[5,'Welle','mdi:wave'],trick_spin_jump:[6,'Dreh-Sprung','mdi:rotate-orbit'],trick_spin_posture:[7,'Drehung & Position','mdi:rotate-3d-variant'],trick_spiral:[8,'Spirale','mdi:spiral'],trick_slalom:[9,'Slalom','mdi:sine-wave']};
-function tricksAllowed(){return online&&cfg.enable_drive&&cfg.enable_tricks&&battery!==null&&battery>=30&&alert!==1&&alert!==2;}
+function tricksAllowed(){return online&&!maintaining&&cfg.enable_drive&&cfg.enable_tricks&&battery!==null&&battery>=30&&alert!==1&&alert!==2;}
 function jumpsAllowed(){return tricksAllowed()&&cfg.enable_jump&&posture===1;}
 const robot=new Sumo(cfg.sumo_ip,{camera:cfg.camera_enabled});
 function pub(path,value,retain=true){
@@ -26,8 +30,9 @@ function pub(path,value,retain=true){
 }
 function available(){
   pub('bridge','online');pub('robot',online?'online':'offline');
-  pub('drive',online&&cfg.enable_drive?'online':'offline');
-  pub('jump',online&&cfg.enable_drive&&cfg.enable_jump&&posture===1&&battery!==null&&battery>=30&&alert!==1&&alert!==2?'online':'offline');
+  pub('maintenance',online&&cfg.enable_maintenance&&!maintaining?'online':'offline');
+  pub('drive',online&&!maintaining&&cfg.enable_drive?'online':'offline');
+  pub('jump',online&&!maintaining&&cfg.enable_drive&&cfg.enable_jump&&posture===1&&battery!==null&&battery>=30&&alert!==1&&alert!==2?'online':'offline');
   pub('tricks',tricksAllowed()?'online':'offline');
   pub('trick_jump',jumpsAllowed()?'online':'offline');
   pub('camera_status',online&&robot.camera&&Date.now()-lastFrame<5000?'online':'offline');
@@ -45,6 +50,10 @@ function discover(){
   entity('sensor','battery','Akku',{device_class:'battery',unit_of_measurement:'%',state_class:'measurement',state_topic:BASE+'/battery'});
   entity('sensor','posture','Position',{state_topic:BASE+'/posture',icon:'mdi:robot'});
   entity('number','speed','Geschwindigkeit',{command_topic:BASE+'/cmd/speed',state_topic:BASE+'/speed',min:10,max:40,step:5,mode:'slider',unit_of_measurement:'%',icon:'mdi:speedometer'},['bridge','drive']);
+  entity('text','joystick','Joystick command',{command_topic:BASE+'/cmd/joystick',min:17,max:22,pattern:'^-?[0-9]{1,2},-?[0-9]{1,2},[0-9]{13}$',retain:false,qos:0,optimistic:false,state_topic:BASE+'/joystick_state',icon:'mdi:gamepad-variant'},['bridge','drive']);
+  entity('button','wifi_update','WLAN-Startskript aktualisieren',{command_topic:BASE+'/cmd/wifi_update',payload_press:'PRESS',entity_category:'config',icon:'mdi:update'},['bridge','maintenance']);
+  entity('sensor','wifi_update_status','WLAN-Update Status',{state_topic:BASE+'/wifi_update_status',entity_category:'diagnostic',icon:'mdi:update'},['bridge']);
+  pub('wifi_update_status',maintenanceStatus);pub('joystick_state','0,0,0000000000000');
   entity('camera','camera','Kamera',{topic:BASE+'/jpeg'},['bridge','camera_status']);
   for(const [id,name,icon,paths] of [
     ['forward','Vorwärts','mdi:arrow-up-bold',['bridge','drive']],
@@ -84,9 +93,19 @@ function command(topic,buf,packet){
   if(!topic.startsWith(BASE+'/cmd/'))return;
   const val=buf.toString();
   if(key==='stop'&&val==='PRESS'){robot.cancel();return;}
+  if(key==='wifi_update'&&val==='PRESS'){void startMaintenance();return;}
+  if(maintaining)return;
   if(!robot.alive()||!online||!cfg.enable_drive)return;
   if(key==='speed'){const n=Number(val);if(Number.isFinite(n)&&n>=10&&n<=40){speed=Math.round(n);pub('speed',speed);}return;}
-  if(val!=='PRESS'||alert===1||alert===2)return;
+  if(alert===1||alert===2)return;
+  if(key==='joystick'){
+    const axes=parseDrive(val);
+    if(!axes)return;
+    if(axes.speed===0&&axes.turn===0)robot.stop();
+    else robot.drive(Math.max(-speed,Math.min(speed,axes.speed)),Math.max(-speed,Math.min(speed,axes.turn)),cfg.drive_ms);
+    return;
+  }
+  if(val!=='PRESS')return;
   const directions={forward:[speed,0],backward:[-speed,0],left:[0,-speed],right:[0,speed]};
   if(Object.hasOwn(directions,key)){
     if(robot.deadline<Date.now()||robot.speed!==directions[key][0]||robot.turn!==directions[key][1])console.log('Fahrbefehl:',key,speed+'%',cfg.drive_ms+'ms');
@@ -102,6 +121,29 @@ function command(topic,buf,packet){
     robot.jump(key==='jump_high');
   }
 }
+async function startMaintenance(){
+  if(maintaining||!cfg.enable_maintenance||!online||!robot.alive())return;
+  maintaining=true;maintenanceStatus='running';pub('wifi_update_status',maintenanceStatus);available();
+  robot.cancel();
+  try{
+    await sleep(250);robot.close();
+    console.log('WLAN-Update: vorhandene Installation wird geprüft und gesichert.');
+    await upgradeWifi(cfg.sumo_ip,{onLog:line=>console.log('WLAN-Update:',line)});
+    maintenanceStatus='success';console.log('WLAN-Update erfolgreich. Sumo bei stabiler Stromversorgung manuell neu starten.');
+  }catch(e){maintenanceStatus='failed';console.error('WLAN-Update:',e.message);}
+  finally{maintaining=false;pub('wifi_update_status',maintenanceStatus);available();}
+}
+function installCard(){
+  // Only install this app's own static resource; do not edit HA storage/configuration.
+  const root='/ha_config';
+  if(!fs.existsSync(root))return;
+  try{
+    const dir=path.join(root,'www','parrot-sumo');fs.mkdirSync(dir,{recursive:true});
+    const dest=path.join(dir,'controller.js'),pending=dest+'.new';
+    fs.copyFileSync(path.join(__dirname,'controller.js'),pending);fs.renameSync(pending,dest);
+    console.log('Controller resource: /local/parrot-sumo/controller.js');
+  }catch(e){console.warn('Controller resource could not be installed:',e.message);}
+}
 async function mqttConfig(){
   if(cfg.mqtt_host)return {protocol:cfg.mqtt_tls?'mqtts':'mqtt',host:cfg.mqtt_host,port:cfg.mqtt_port,username:cfg.mqtt_user,password:cfg.mqtt_password};
   const token=process.env.SUPERVISOR_TOKEN;
@@ -113,6 +155,7 @@ async function mqttConfig(){
   return {protocol:data.ssl?'mqtts':'mqtt',host:data.host,port:data.port||1883,username:data.username,password:data.password};
 }
 async function main(){
+  installCard();
   let options;
   while(!exiting&&!options){try{options=await mqttConfig();}catch(e){console.error(e.message);await sleep(5000);}}
   if(exiting)return;
@@ -137,6 +180,7 @@ async function main(){
   }
   let lastRetryLog=0,cameraFailedStarts=0;
   while(!exiting){
+    if(maintaining){await sleep(250);continue;}
     const attemptStarted=Date.now();
     let failureReason='Verbindung unterbrochen',sessionStarted=0;
     try{
@@ -161,7 +205,7 @@ async function main(){
     finally{
       // Ordinary power-off after healthy streaming is not a camera fault.
       // Only consecutive very early disconnects without any JPEG trip the guard.
-      if(!exiting&&online&&robot.camera){
+      if(!exiting&&!maintaining&&online&&robot.camera){
         if(lastFrame)cameraFailedStarts=0;
         else if(Date.now()-sessionStarted<20000)cameraFailedStarts++;
         else cameraFailedStarts=0;

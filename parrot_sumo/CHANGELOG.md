@@ -1,3 +1,9 @@
+## 0.2.0
+- New camera-overlay controller with dual proportional joysticks, keyboard control, STOP and device-based entity discovery from one selected entity.
+- App automatically installs the frontend resource into its own Home Assistant www subfolder; register it once as a dashboard module.
+- Opt-in Wi-Fi startup-script upgrade from Home Assistant using the configured robot IP; shares the CLI installer, retains credentials and requires a manual restart after success.
+- Add short-lived validated joystick commands and close the ARSDK session during Wi-Fi maintenance.
+
 ## 0.1.8
 - Faster reconnect: target a 3-second cycle including TCP attempt time, with a shorter connect timeout and remembered discovery format.
 - Optional Wi-Fi installer now starts client mode promptly, attempts association/DHCP up to three times, and falls back to one stock AP boot if unsuccessful.
