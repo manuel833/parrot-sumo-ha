@@ -43,7 +43,7 @@ test('TCP discovery + UDP telemetry + automatic stop against simulated Sumo',asy
     if(received.length===1)udp.send(s.packet(4,126,Buffer.from([0,5,1,0,66])),s.receivePort,'127.0.0.1');
   });
   tcp.on('connection',socket=>socket.on('data',msg=>{
-    assert.equal(JSON.parse(msg.toString().replace(/\0/g,'')).d2c_port,'43219');
+    assert.equal(JSON.parse(msg.toString().replace(/\0/g,'')).d2c_port,43219);
     socket.end(JSON.stringify({status:0,c2d_port:udp.address().port})+'\0');
   }));
   await new Promise((resolve,reject)=>{tcp.once('error',reject);tcp.listen(0,'127.0.0.1',resolve);});
@@ -56,4 +56,21 @@ test('TCP discovery + UDP telemetry + automatic stop against simulated Sumo',asy
   const pcmds=received.filter(f=>f.id===10&&f.data.length===7&&f.data[0]===3);
   assert.ok(pcmds.some(f=>f.data[5]===20));
   assert.equal(pcmds.at(-1).data[5],0);
+});
+test('discovery fallback to exact node-sumo bare JSON',async(t)=>{
+  const net=require('node:net');
+  const tcp=net.createServer();let attempts=0;
+  t.after(()=>tcp.close());
+  tcp.on('connection',socket=>socket.on('data',msg=>{
+    attempts++;
+    if(attempts===1){assert.equal(JSON.parse(msg.toString().replace(/\0/g,'')).d2c_port,43221);socket.end();return;}
+    assert.equal(msg.includes(0),false);
+    assert.deepEqual(JSON.parse(msg.toString()),{controller_type:'computer',controller_name:'node-sumo',d2c_port:'43221'});
+    socket.end(JSON.stringify({status:0,c2d_port:54321})+'\0');
+  }));
+  await new Promise((resolve,reject)=>{tcp.once('error',reject);tcp.listen(0,'127.0.0.1',resolve);});
+  const s=new Sumo('127.0.0.1',{receivePort:43221,discoveryPort:tcp.address().port,camera:false});
+  t.after(()=>s.close());
+  assert.equal((await s.connect()).c2d_port,54321);
+  assert.equal(attempts,2);
 });

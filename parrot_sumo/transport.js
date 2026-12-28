@@ -61,21 +61,25 @@ class Sumo extends EventEmitter {
       udp.once('error',reject);udp.bind(this.receivePort,'0.0.0.0',()=>{udp.off('error',reject);resolve();});
     });
     try {
-      const response=await new Promise((resolve,reject)=>{
-        const sock=this.tcp=net.createConnection({host:this.ip,port:this.discoveryPort});
-        let data='';
-        sock.setTimeout(5000,()=>sock.destroy(new Error('Discovery timeout')));
-        sock.on('error',reject);
-        sock.on('connect',()=>sock.write(JSON.stringify({controller_type:'computer',controller_name:'HA-Sumo',d2c_port:String(this.receivePort)})+'\0'));
-        sock.on('data',chunk=>{
-          data+=chunk.toString('utf8');
-          if(data.length>16384){sock.destroy(new Error('Discovery response too long'));return;}
-          try {const response=JSON.parse(data.replace(/\0/g,'').trim());resolve(response);sock.destroy();} catch {}
-        });
-        sock.on('close',()=>reject(new Error('Discovery connection closed')));
-      });
-      if(Number(response.status)!==0 && response.status!==undefined) throw new Error('Sumo refused connection: '+response.status);
-      const port=Number(response.c2d_port||54321);
+      // Older Jumping Sumo firmware has been used with both SumoPy's
+      // numeric/NUL-terminated discovery and node-sumo's bare string form.
+      const variants=[
+        {name:'SumoPy numeric + NUL',request:JSON.stringify({controller_name:'SumoPy',controller_type:'Python',d2c_port:this.receivePort})+'\0'},
+        {name:'node-sumo string',request:JSON.stringify({controller_type:'computer',controller_name:'node-sumo',d2c_port:String(this.receivePort)})},
+        {name:'node-sumo string + NUL',request:JSON.stringify({controller_type:'computer',controller_name:'node-sumo',d2c_port:String(this.receivePort)})+'\0'}
+      ];
+      let response, previous;
+      for(const variant of variants){
+        try {
+          response=await this.discover(variant);
+          console.log('Discovery OK:',variant.name,JSON.stringify(response));
+          break;
+        }catch(e){previous=e;console.log('Discovery '+variant.name+': '+e.message);}
+      }
+      if(!response)throw previous||new Error('Discovery failed');
+      if(response.status!==undefined&&Number(response.status)!==0) throw new Error('Sumo refused connection: '+response.status);
+      const port=Number(response.c2d_port===undefined?54321:response.c2d_port);
+      if(port===0)throw new Error('Sumo meldet c2d_port=0: bereits verbunden oder Sitzung noch belegt');
       if(!Number.isInteger(port)||port<1||port>65535) throw new Error('Invalid c2d port');
       this.c2dPort=port;this.connected=true;this.lastRx=0;
       this.stop();this.command(0,4,0);
@@ -84,9 +88,35 @@ class Sumo extends EventEmitter {
         if(Date.now()>=this.deadline){this.speed=0;this.turn=0;}
         if(!this.alive()){this.speed=0;this.turn=0;this.deadline=0;}
         this.pcmd(this.speed,this.turn);
-      },40);
+      },25);
       return response;
     } catch(e){this.close();throw e;}
+  }
+  discover(variant){
+    return new Promise((resolve,reject)=>{
+      const sock=this.tcp=net.createConnection({host:this.ip,port:this.discoveryPort});
+      let data=Buffer.alloc(0),settled=false;
+      const finish=(error,response)=>{
+        if(settled)return;settled=true;sock.destroy();
+        if(error)reject(error);else resolve(response);
+      };
+      const detail=()=>data.length
+        ? data.length+' Bytes, Anfang (hex): '+data.subarray(0,128).toString('hex')
+        : '0 Bytes Antwort';
+      sock.setTimeout(4000,()=>finish(new Error('Timeout; '+detail())));
+      sock.on('error',e=>finish(new Error(e.message+'; '+detail())));
+      sock.on('connect',()=>{sock.setNoDelay(true);sock.write(variant.request);});
+      sock.on('data',chunk=>{
+        data=Buffer.concat([data,chunk]);
+        if(data.length>16384){finish(new Error('Discovery response too long'));return;}
+        try{
+          const reply=JSON.parse(data.toString('utf8').replace(/\0/g,'').trim());
+          if(!reply||typeof reply!=='object'||Array.isArray(reply))throw new Error('invalid response');
+          finish(null,reply);
+        }catch{}
+      });
+      sock.on('close',()=>finish(new Error('TCP geschlossen; '+detail())));
+    });
   }
   receive(packet) {
     if(!this.connected)return;
