@@ -1,5 +1,8 @@
 """Offline regression tests for the generic Wi-Fi installer."""
 import re
+import os
+import tempfile
+from pathlib import Path
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -31,6 +34,39 @@ class WifiConfigTests(unittest.TestCase):
     def test_remote_shell_scripts_syntax(self):
         for script in [install.CONNECT, install.DHCP, install.STARTUP]:
             subprocess.run(["sh", "-n"], input=script, text=True, check=True)
+
+    def test_three_failed_attempts_and_one_boot_ap_recovery(self):
+        # Exercise the actual shell scripts in a completely isolated mock device.
+        # No network interfaces, kernel settings or real reboot are touched.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("data", "tmp", "bin"):
+                (root / name).mkdir()
+            (root / "data/sumo-peap-enabled").touch()
+            def mocked(script):
+                return (script.replace("/data/", "@DATA@/")
+                        .replace("/tmp/", "@TMP@/")
+                        .replace("/proc/sys/vm/drop_caches", str(root / "drop_caches"))
+                        .replace("@DATA@", str(root / "data"))
+                        .replace("@TMP@", str(root / "tmp")))
+            for name, body in {"bcmwl": "exit 1", "pidof": "exit 1",
+                              "sync": "exit 0", "sleep": "exit 0",
+                              "busybox": 'echo MOCK_REBOOT "$@"'}.items():
+                command = root / "bin" / name
+                command.write_text("#!/bin/sh\n" + body + "\n")
+                command.chmod(0o755)
+            env = dict(os.environ, PATH=str(root / "bin") + ":" + os.environ["PATH"])
+            result = subprocess.run(["sh", "-s", "boot"], input=mocked(install.CONNECT),
+                                    text=True, capture_output=True, env=env, timeout=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(re.findall(r"Wi-Fi attempt (\d)/3", result.stdout), ["1", "2", "3"])
+            self.assertIn("MOCK_REBOOT reboot", result.stdout)
+            self.assertTrue((root / "data/sumo-peap-recovery").exists())
+            subprocess.run(["sh", "-s"], input=mocked(install.STARTUP),
+                           text=True, env=env, timeout=5, check=True)
+            self.assertFalse((root / "data/sumo-peap-recovery").exists())
+            self.assertIn("stock AP active for this boot", (root / "data/sumo-peap.log").read_text())
+            self.assertTrue((root / "data/sumo-peap-enabled").exists())
 
     def test_no_default_lan_address_or_ssid_required_for_confirmation(self):
         for action in ["confirm", "retry-auto"]:

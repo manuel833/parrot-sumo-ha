@@ -5,8 +5,8 @@ const {EventEmitter} = require('node:events');
 const net = require('node:net');
 const dgram = require('node:dgram');
 
-// Short initial retries, then a bounded interval while the robot is off.
-function retryDelay(failures){return Math.min(15000,3000*2**Math.min(Math.max(0,failures-1),3));}
+// Target a new attempt every 3 s, rather than adding a long progressive sleep.
+function retryDelay(elapsedMs){return Math.max(500,3000-Math.max(0,elapsedMs));}
 function frames(packet) {
   const result = [];
   for (let i=0; i+7<=packet.length;) {
@@ -21,7 +21,7 @@ class Sumo extends EventEmitter {
   constructor(ip, options={}) {
     super(); this.ip=ip; this.discoveryPort=options.discoveryPort||44444;
     this.receivePort=options.receivePort||43210; this.camera=options.camera!==false;
-    this.videoAckInterval=-1;this.c2dPort=54321; this.seq=new Uint8Array(256); this.connected=false;
+    this.videoAckInterval=-1;this.preferredDiscovery=null;this.discoveryFailures=0;this.c2dPort=54321; this.seq=new Uint8Array(256); this.connected=false;
     this.lastRx=0; this.video=null; this.speed=0; this.turn=0;
     this.deadline=0; this.jumpActiveUntil=0; this.trickUntil=0; this.trickKind=null; this.sources=new Set(); this.videoStats={packets:0,complete:0,invalid:0,acks:0};
   }
@@ -102,15 +102,21 @@ class Sumo extends EventEmitter {
         {name:'node-sumo string + NUL',request:JSON.stringify({controller_type:'computer',controller_name:'node-sumo',d2c_port:String(this.receivePort)})+'\0'}
       ];
       let response, previous;
-      for(const variant of variants){
+      // Remember the successful handshake. A known firmware does not need
+      // three protocol probes on every power cycle.
+      const preferred=variants.find(v=>v.name===this.preferredDiscovery);
+      const candidates=preferred&&this.discoveryFailures<3?[preferred]:variants;
+      for(const variant of candidates){
         try {
           response=await this.discover(variant);
+          this.preferredDiscovery=variant.name;this.discoveryFailures=0;
           console.log('Discovery OK:',variant.name,JSON.stringify(response));
           break;
         }catch(e){
           previous=e;
           // Alternative JSON formats only make sense if TCP actually connected.
           if(e.unreachable)throw e;
+          this.discoveryFailures++;
         }
       }
       if(!response)throw previous||new Error('Discovery failed');
@@ -153,9 +159,9 @@ class Sumo extends EventEmitter {
         error.code=code;error.unreachable=!tcpConnected;
         finish(error);
       };
-      sock.setTimeout(4000,()=>fail('Timeout','ETIMEDOUT'));
+      sock.setTimeout(1500,()=>fail('Timeout','ETIMEDOUT'));
       sock.on('error',e=>fail(e.message,e.code));
-      sock.on('connect',()=>{tcpConnected=true;sock.setNoDelay(true);sock.write(variant.request);});
+      sock.on('connect',()=>{tcpConnected=true;sock.setTimeout(2500);sock.setNoDelay(true);sock.write(variant.request);});
       sock.on('data',chunk=>{
         data=Buffer.concat([data,chunk]);
         if(data.length>16384){finish(new Error('Discovery response too long'));return;}

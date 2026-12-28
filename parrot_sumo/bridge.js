@@ -4,7 +4,7 @@ const http=require('node:http');
 const net=require('node:net');
 const mqtt=require('mqtt');
 const {Sumo,retryDelay}=require('./transport');
-const VERSION='0.1.7', ID='parrot_sumo', BASE='parrot_sumo';
+const VERSION='0.1.8', ID='parrot_sumo', BASE='parrot_sumo';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,enable_tricks:false,camera_enabled:false,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
 if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
@@ -135,8 +135,9 @@ async function main(){
     });
     server.on('error',e=>console.error('MJPEG:',e.message));server.listen(cfg.mjpeg_port,'0.0.0.0',()=>console.log('MJPEG auf HA-IP:'+cfg.mjpeg_port+'/stream.mjpg (nur LAN; ohne Authentifizierung)'));
   }
-  let failures=0,lastRetryLog=0,cameraFailedStarts=0;
+  let lastRetryLog=0,cameraFailedStarts=0;
   while(!exiting){
+    const attemptStarted=Date.now();
     let failureReason='Verbindung unterbrochen',sessionStarted=0;
     try{
       battery=null;posture=null;alert=null;lastFrame=0;jpeg=null;pub('battery','None');pub('posture','Unbekannt');
@@ -144,7 +145,7 @@ async function main(){
       const until=Date.now()+10000;
       while(!exiting&&!robot.alive()&&Date.now()<until)await sleep(250);
       if(!robot.alive())throw Error('Keine ARSDK UDP-Telemetrie; Port 43210 prüfen.');
-      online=true;failures=0;lastRetryLog=0;sessionStarted=Date.now();
+      online=true;lastRetryLog=0;sessionStarted=Date.now();
       console.log('Sumo ARSDK verbunden, UDP-Port',robot.c2dPort);
       pub('online','ON');available();
       if(robot.camera){
@@ -171,9 +172,9 @@ async function main(){
       }
       online=false;robot.close();pub('online','OFF');available();for(const res of streams)res.end();streams.clear();}
     if(!exiting){
-      const delay=retryDelay(++failures);
+      const delay=sessionStarted?500:retryDelay(Date.now()-attemptStarted);
       if(!lastRetryLog||Date.now()-lastRetryLog>=60000){
-        console.log('Sumo offline – warte auf '+cfg.sumo_ip+' ('+failureReason+'). Nächster Versuch in '+delay/1000+' s.');
+        console.log('Sumo offline – warte auf '+cfg.sumo_ip+' ('+failureReason+'). Nächster Versuch in '+(delay/1000).toFixed(1)+' s.');
         lastRetryLog=Date.now();
       }
       await sleep(delay);

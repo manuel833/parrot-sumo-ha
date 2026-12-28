@@ -80,13 +80,13 @@ After a normal robot power cycle the camera reconnects. Two consecutive early co
 
 | Symptom | Check |
 |---|---|
-| Sumo offline / EHOSTUNREACH | Is it powered, booted and reachable from the HA host? After the WLAN conversion allow around 90 seconds for boot and DHCP. |
+| Sumo offline / EHOSTUNREACH | Is it powered, booted and reachable from the HA host? Boot and DHCP can take several seconds; check the current robot IP and allow time for its own connection attempts. |
 | TCP discovery refused | Verify the actual address and ensure no other controller is connected; robot's `dragon-prog` must listen on TCP 44444. |
 | No UDP telemetry | Permit local UDP from/to the robot, including controller receive port 43210 and negotiated robot destination port (normally 54321). No WAN forwarding. |
 | No entities | Enable MQTT discovery and ensure broker ACLs permit `homeassistant/#` and `parrot_sumo/#`. |
 | Buttons disabled | Check app permissions, connection, battery, posture and alerts. For a recently updated custom card, hard-refresh the browser. |
 | Camera unavailable | Enable it, check `Kamera Diagnose` and look for valid JPEG frames. If the device advertises USB video but no frames, the physical camera connector may be loose; inspect only with power disconnected. |
-| Repeated errors when off | App retries after 3, 6, 12 and then 15 seconds, with repeated offline logs limited to roughly once per minute. |
+| Repeated errors when off | App targets a 3-second reconnect cycle including the TCP attempt, with repeated offline logs limited to roughly once per minute. A reachable but nonresponsive robot may take longer. |
 | Limited RAM | Old Sumo hardware has about 28 MB usable RAM. Do not delete system files or replace firmware binaries. Advanced users may inspect with `free` and `netstat -lntp` on their own robot. |
 
 ## Privacy, security, and removal

@@ -74,7 +74,41 @@ If the test does not receive a valid lease or is not confirmed, it attempts to r
 
 ### 5. Verify persistence
 
-With a stationary robot, power cycle it once. The original access point should be available initially; after roughly 45 seconds the startup hook begins the transition to the target network. Allow around 90 seconds or longer for boot and DHCP. Use the actual IP in Home Assistant.
+With a stationary robot, power cycle it once. Version 0.1.8 starts client mode shortly after the original network initialization, rather than waiting 45 seconds. WPA and DHCP run in overlapping stages, and a connection can succeed on the first attempt. If all three attempts fail, the device attempts a reboot and stays in the stock AP for that boot. The next normal power cycle tries client mode again. Actual boot/DHCP time varies; an unsuccessful attempt can take up to about 20 seconds plus cleanup. Use the actual IP in Home Assistant.
+
+### Upgrading an existing Wi-Fi conversion
+
+With the robot currently reachable on its LAN address, update the local repository and run:
+
+```sh
+git pull
+cd tools/wifi
+python3 install.py upgrade SUMO_LAN_IP
+```
+
+If already in the `tools/wifi` directory, omit the `cd` command. The upgrade verifies and backs up the previous scripts as `.previous` files, stages and checks the new scripts, and leaves the saved SSID and PSK untouched. Power cycle only after the command completes successfully. The earlier 45-second AP window is replaced by three quick connection attempts and one automatic AP fallback boot.
+
+If the target network is unusable, let all three attempts fail and wait for the AP fallback. If software reboot hangs, manually power cycle; the persisted recovery marker tells the next boot to stay in AP mode once. If client mode gets a lease but the network isolates the robot, temporarily make the target SSID unavailable to provoke fallback. Do not rely on the old 45-second rescue window after the upgrade.
+
+To revert to the old scripts, from an accessible robot console verify the `.previous` files exist, then:
+
+```sh
+D=/data/ftp/internal_000/sumo-peap
+ls -l "$D"/*.previous
+sh -n "$D/connect.sh.previous" && sh -n "$D/clientmode.script.previous" && sh -n "$D/start-hook.sh.previous"
+```
+
+Only after all checks succeed:
+
+```sh
+chmod 700 "$D/connect.sh.previous" "$D/clientmode.script.previous" "$D/start-hook.sh.previous" &&
+mv "$D/clientmode.script.previous" "$D/clientmode.script" &&
+mv "$D/connect.sh.previous" "$D/connect.sh" &&
+mv "$D/start-hook.sh.previous" "$D/start-hook.sh" &&
+rm -f /data/sumo-peap-recovery && sync
+```
+
+Then power cycle. This restores the preceding startup behavior without changing Wi-Fi credentials.
 
 ```sh
 ping -c 4 SUMO_LAN_IP
@@ -113,7 +147,7 @@ To disable permanent client mode, connect to the robot on its current IP and run
 python3 install.py rollback SUMO_LAN_IP
 ```
 
-Wait for the result, then power cycle. If LAN access fails, try the factory AP during the first 45 seconds of boot and use `python3 install.py rollback`. This disables the hook without removing binaries or overwriting stock firmware files.
+Wait for the result, then power cycle. If LAN access fails, wait for the new three-attempt AP fallback (or, on pre-0.1.8 scripts, use the initial 45-second AP window) and run `python3 install.py rollback`. This disables the hook without removing binaries or overwriting stock firmware files.
 
 Emergency manual rollback from the robot's factory AP:
 
@@ -122,7 +156,7 @@ nc 192.168.2.1 23
 ```
 
 ```sh
-rm -f /data/sumo-peap-enabled /data/sumo-peap-debug-ready
+rm -f /data/sumo-peap-enabled /data/sumo-peap-debug-ready /data/sumo-peap-recovery
 sync
 ```
 
@@ -136,6 +170,7 @@ Power cycle after the command completes. An inactive hook remains on the device;
 - `/etc/debug.conf` — guarded startup hook; pre-existing contents backed up if present
 - `/data/sumo-peap-enabled` — flag controlling whether client mode starts
 - `/data/sumo-peap-debug-ready` — staged-hook marker
+- `/data/sumo-peap-recovery` — one-boot fallback marker, cleared after a successful lease or AP fallback
 
 The stock `/bin/broadcom_setup.sh`, motor software, camera software and firmware image are not replaced. The WPA/DHCP processes avoid daemon self-forking to reduce memory pressure; the script frees reclaimable caches at the transition. Nothing is written to the firmware update partition.
 

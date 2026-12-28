@@ -150,8 +150,8 @@ test('controller accepts never-pressed buttons but rejects unavailable buttons a
   assert.equal(card._available('button.missing'),false);
 });
 
-test('connection retry delay grows but remains bounded',()=>{
-  assert.deepEqual([1,2,3,4,5,50].map(retryDelay),[3000,6000,12000,15000,15000,15000]);
+test('retry targets a 3s total cycle including attempt time',()=>{
+  assert.deepEqual([0,500,1500,2500,4000,30000].map(retryDelay),[3000,2500,1500,500,500,500]);
 });
 test('unreachable TCP port skips all alternate discovery variants',async(t)=>{
   const net=require('node:net');

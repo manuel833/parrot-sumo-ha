@@ -1,3 +1,8 @@
+## 0.1.8
+- Faster reconnect: target a 3-second cycle including TCP attempt time, with a shorter connect timeout and remembered discovery format.
+- Optional Wi-Fi installer now starts client mode promptly, attempts association/DHCP up to three times, and falls back to one stock AP boot if unsuccessful.
+- Add an upgrade action for existing Wi-Fi installations without changing the saved credentials.
+
 ## 0.1.7
 - Add original app icon and logo, improve repository and store presentation.
 - Publish a generalized optional Wi-Fi client-mode installer and bilingual setup/recovery documentation.

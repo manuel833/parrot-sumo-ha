@@ -38,7 +38,7 @@ SSID und Passwort werden abgefragt. Das Passwort steht nicht im Quellcode. Die M
 python3 install.py confirm SUMO_LAN_IP
 ```
 
-`SUMO_LAN_IP` ist durch die tatsächlich vergebene IP zu ersetzen. Erst dann wird der WLAN-Autostart dauerhaft aktiviert. Mindestens 30 Sekunden warten, dann bei Bedarf neu starten. Beim Boot ist der ursprüngliche AP ca. 45 Sekunden verfügbar, der Verbindungswechsel dauert anschließend noch einige Zeit.
+`SUMO_LAN_IP` ist durch die tatsächlich vergebene IP zu ersetzen. Erst dann wird der WLAN-Autostart dauerhaft aktiviert. Mindestens 30 Sekunden warten, dann bei Bedarf neu starten. Ab Version 0.1.8 beginnt der WLAN-Wechsel kurz nach dem Systemstart. Nach drei fehlgeschlagenen Versuchen startet der Sumo einmal im originalen AP-Modus; beim nächsten regulären Neustart wird Client-Modus erneut versucht.
 
 Bei einem Fehlschlag versucht der Sumo, zum originalen AP zurückzukehren. Falls nötig das Gerät manuell neu starten. Im Sumo-WLAN:
 
@@ -53,7 +53,19 @@ Dauerhaften WLAN-Umbau deaktivieren:
 python3 install.py rollback SUMO_LAN_IP
 ```
 
-Bei nicht erreichbarem LAN zuerst das originale Sumo-WLAN während des Starts nutzen; dann `python3 install.py rollback` ohne IP ausführen. Nach erfolgreicher Deaktivierung und kurzer Wartezeit neu starten. Die vollständige [WLAN-Anleitung](WIFI_SETUP.md) enthält Voraussetzungen, Rückfalloption, Dateiorte und Sicherheitsdetails.
+Bei nicht erreichbarem LAN den automatischen AP-Rückfall abwarten (bei älteren Skripten das 45-Sekunden-AP-Fenster nutzen); dann `python3 install.py rollback` ohne IP ausführen. Nach erfolgreicher Deaktivierung und kurzer Wartezeit neu starten. Die vollständige [WLAN-Anleitung](WIFI_SETUP.md) enthält Voraussetzungen, Rückfalloption, Dateiorte und Sicherheitsdetails.
+
+## Bestehenden WLAN-Umbau beschleunigen
+
+Wenn der Sumo bereits im Heimnetz erreichbar ist:
+
+```sh
+git pull
+cd tools/wifi
+python3 install.py upgrade SUMO_LAN_IP
+```
+
+Aus dem Repository-Stammverzeichnis ausführen. SSID und Passwort bleiben erhalten; die bisherigen Startskripte werden als `.previous` gesichert. Nach erfolgreicher Ausgabe das Gerät neu starten. Beim neuen Ablauf gibt es kein 45-Sekunden-AP-Fenster mehr; falls das Ziel-WLAN nicht erreichbar ist, folgt nach drei Versuchen ein AP-Fallback-Neustart. Weitere Details und Rückkehr zu den alten Skripten siehe [WLAN-Anleitung](WIFI_SETUP.md#upgrading-an-existing-wi-fi-conversion).
 
 ## App und Controller
 

@@ -21,6 +21,7 @@ DIR = "/data/ftp/internal_000/sumo-peap"
 CONF = "/data/sumo-peap.conf"
 LOG = "/data/sumo-peap.log"
 FLAG = "/data/sumo-peap-enabled"
+RECOVERY = "/data/sumo-peap-recovery"
 ACK = "/tmp/sumo-peap-confirmed"
 READY = "/data/sumo-peap-debug-ready"
 DEBUG = "/etc/debug.conf"
@@ -100,12 +101,41 @@ CONNECT = r"""#!/bin/sh
 trap '' HUP
 D=/data/ftp/internal_000/sumo-peap
 MODE="$1"
-sleep 5
-echo "=== Jumping-PEAP / Sumo start: $MODE ==="
-fail() {
-    echo "FEHLER: $1"
-    if [ "$MODE" = boot ]; then rm -f /data/sumo-peap-enabled; fi
-    echo "Neustart zum Original-WLAN"
+RECOVERY=/data/sumo-peap-recovery
+LEASE=/tmp/sumo-peap-lease
+WPA_PID=
+DHCP_PID=
+
+# The original network setup precedes DragonStarter. Give the main process a
+# short settling interval, not a fixed 45-second AP window.
+sleep 2
+echo "=== Sumo Wi-Fi start: $MODE ==="
+
+stop_child() {
+    [ -n "$1" ] || return 0
+    kill "$1" 2>/dev/null
+    k=0
+    while kill -0 "$1" 2>/dev/null && [ "$k" -lt 2 ]; do
+        sleep 1
+        k=$((k + 1))
+    done
+    # Only terminate this script's own WPA / DHCP child if necessary.
+    if kill -0 "$1" 2>/dev/null; then kill -KILL "$1" 2>/dev/null; else wait "$1" 2>/dev/null; fi
+    return 0
+}
+cleanup() {
+    stop_child "$DHCP_PID"
+    stop_child "$WPA_PID"
+    DHCP_PID=
+    WPA_PID=
+    rm -f "$LEASE" /tmp/sumo-peap-gateway
+}
+fallback() {
+    echo "Fallback to stock access point: $1"
+    cleanup
+    # In boot mode the recovery marker is already persisted before the
+    # attempt. The next boot skips client mode once, without disabling it
+    # permanently. In test mode the persistent enable flag is still absent.
     sync
     busybox reboot
     exit 1
@@ -113,90 +143,107 @@ fail() {
 run() {
     label="$1"; shift
     echo "$label"
-    "$@" || fail "$label"
+    "$@" || return 1
 }
-# Stop the original AP's DHCP service before joining another network.
+if [ "$MODE" = boot ]; then
+    # Also arm recovery when upgrading from the old startup hook.
+    (umask 077; : > "$RECOVERY") || exit 1
+    sync
+fi
+
 if pidof udhcpd >/dev/null 2>&1; then
-    kill $(pidof udhcpd) || fail "DHCP-Server stoppen"
+    kill $(pidof udhcpd) || fallback "stock DHCP server"
 fi
 sleep 1
-if pidof udhcpd >/dev/null 2>&1; then fail "DHCP-Server noch aktiv"; fi
-run "Broadcom WLAN down" bcmwl down
-run "Client-Modus" bcmwl ap 0
-run "Infrastruktur-Modus" bcmwl infra 1
-run "2.4 GHz" bcmwl band b
-run "Broadcom WLAN up" bcmwl up
-# The original Sumo has very little RAM. Release reclaimable caches once.
+if pidof udhcpd >/dev/null 2>&1; then fallback "stock DHCP server still running"; fi
 sync
 echo 3 > /proc/sys/vm/drop_caches
 export LD_LIBRARY_PATH="$D:/lib:/usr/lib"
-# Upstream uses -B, which forks after loading large libraries. The original
-# 28-MB Sumo cannot allocate that memory. Start foreground WPA in a shell
-# background job instead, avoiding the daemon() self-fork.
-echo "WPA Supplicant ohne daemon-Fork"
-"$D/wpa_supplicant" -D wext -i wifi_bcm -c /data/sumo-peap.conf </dev/null &
-WPA_PID=$!
-sleep 12
-kill -0 "$WPA_PID" 2>/dev/null || fail "WPA Supplicant beendet"
-bcmwl status
-run "Alte IP entfernen" ifconfig wifi_bcm 0.0.0.0 up
-# DHCP also stays in foreground inside a shell background job.
-# The DHCP hook sets this marker only after configuring the lease.
-rm -f /tmp/sumo-peap-lease
-echo "DHCP ohne daemon-Fork"
-udhcpc -f -i wifi_bcm -n -t 5 -T 3 -s "$D/clientmode.script" </dev/null &
-DHCP_PID=$!
-j=0
-while [ ! -f /tmp/sumo-peap-lease ] && [ "$j" -lt 25 ]; do
-    kill -0 "$DHCP_PID" 2>/dev/null || fail "DHCP beendet ohne IP"
-    sleep 1
-    j=$((j + 1))
+
+connect_once() {
+    cleanup
+    [ ! -e "$LEASE" ] || return 1
+    run "Broadcom WLAN down" bcmwl down || return 1
+    run "Client mode" bcmwl ap 0 || return 1
+    run "Infrastructure" bcmwl infra 1 || return 1
+    run "2.4 GHz" bcmwl band b || return 1
+    run "Broadcom WLAN up" bcmwl up || return 1
+    # Remove the old AP IP before DHCP, without waiting a fixed 12 seconds.
+    run "Clear AP address" ifconfig wifi_bcm 0.0.0.0 up || return 1
+    "$D/wpa_supplicant" -D wext -i wifi_bcm -c /data/sumo-peap.conf </dev/null &
+    WPA_PID=$!
+    sleep 2
+    kill -0 "$WPA_PID" 2>/dev/null || return 1
+    # DHCP retries while WPA association is finishing; both stay foreground
+    # to avoid daemon self-forking on this 28 MB device.
+    udhcpc -f -i wifi_bcm -n -t 7 -T 2 -s "$D/clientmode.script" </dev/null &
+    DHCP_PID=$!
+    j=0
+    while [ "$j" -lt 18 ]; do
+        kill -0 "$WPA_PID" 2>/dev/null || return 1
+        if [ -f "$LEASE" ]; then return 0; fi
+        kill -0 "$DHCP_PID" 2>/dev/null || return 1
+        sleep 1
+        j=$((j + 1))
+    done
+    [ -f "$LEASE" ] && kill -0 "$WPA_PID" 2>/dev/null
+}
+
+attempt=1
+connected=0
+while [ "$attempt" -le 3 ]; do
+    echo "Wi-Fi attempt $attempt/3"
+    if connect_once; then connected=1; break; fi
+    cleanup
+    if [ "$attempt" -lt 3 ]; then sleep 2; fi
+    attempt=$((attempt + 1))
 done
-[ -f /tmp/sumo-peap-lease ] || fail "Keine DHCP-Adresse"
+[ "$connected" = 1 ] || fallback "three connection attempts failed"
+bcmwl status
 ifconfig wifi_bcm
 sync
 echo 3 > /proc/sys/vm/drop_caches
+
 if [ "$MODE" = test ]; then
-    echo "Bitte innerhalb von 600 Sekunden bestätigen."
-    echo "=== Netzwerkdiagnose ==="
-    iptables -L -n 2>&1
-    netstat -lnt 2>&1
-    free 2>&1
+    echo "Confirm within 600 seconds."
     i=0
     while [ "$i" -lt 120 ]; do
         if [ -f /tmp/sumo-peap-confirmed ]; then
-            echo "Verbindung bestätigt."
+            echo "Connection confirmed."
             exit 0
-        fi
-        if [ "$((i % 6))" -eq 0 ]; then
-            echo "=== Erreichbarkeit seit $((i * 5)) Sekunden ==="
-            if [ -f /tmp/sumo-peap-gateway ]; then
-                read GW REST < /tmp/sumo-peap-gateway
-                if [ -n "$GW" ]; then ping -c 1 -w 2 "$GW" 2>&1; fi
-            fi
-            cat /proc/net/arp 2>&1
         fi
         sleep 5
         i=$((i + 1))
     done
-    fail "Keine Bestätigung"
+    fallback "test not confirmed"
+else
+    # Only disarm recovery after a verified DHCP lease.
+    rm -f "$RECOVERY" || exit 1
+    sync
 fi
-echo "WLAN beim Start verbunden."
+echo "Wi-Fi connected."
 """
 
 STARTUP = """# Sourced by the stock DragonStarter via /etc/debug.conf.
-# Do not change global variables or power-button behavior.
+# No changes to the stock Broadcom or power-button scripts.
 if [ -f /data/sumo-peap-enabled ] && [ ! -f /tmp/sumo-peap-boot-started ]; then
     : > /tmp/sumo-peap-boot-started
-    (
-        trap '' HUP
-        sleep 45
-        if [ -f /data/sumo-peap-enabled ]; then
-            exec sh /data/ftp/internal_000/sumo-peap/connect.sh boot
-        fi
-    ) </dev/null >/data/sumo-peap.log 2>&1 &
+    if [ -f /data/sumo-peap-recovery ]; then
+        # A previous attempt failed or was interrupted. Stay in the original AP.
+        rm -f /data/sumo-peap-recovery
+        sync
+        echo "Previous Wi-Fi start failed; stock AP active for this boot." >> /data/sumo-peap.log
+    else
+        (
+            trap '' HUP
+            if [ -f /data/sumo-peap-enabled ]; then
+                exec sh /data/ftp/internal_000/sumo-peap/connect.sh boot
+            fi
+        ) </dev/null >/data/sumo-peap.log 2>&1 &
+    fi
 fi
 """
+
 def wifi_config(ssid, passphrase):
     """Build WPA2-PSK config locally; never log or commit this value."""
     network = ssid.encode("utf-8")
@@ -325,12 +372,12 @@ def confirm(host, existing=None):
         call(t, "umask 077; : > " + FLAG + " && : > " + ACK + " && test -f " + FLAG + " && test -f " + ACK)
         print("Dauerhafter Start-Hook AKTIVIERT. Original-Broadcomskript blieb unverändert.")
         print("Bitte vor Stromtrennung mindestens 30 Sekunden warten.")
-        print("Bei jedem Neustart bleibt das Original-WLAN zuerst 45 Sekunden verfügbar.")
+        print("Beim Neustart versucht der Sumo sofort bis zu dreimal das Ziel-WLAN; danach folgt ein AP-Rückfall.")
 
 def rollback(host):
     with open_sumo(host) as t:
         verify(t)
-        call(t, "rm -f " + FLAG + " " + READY)
+        call(t, "rm -f " + FLAG + " " + READY + " " + RECOVERY)
         print("Automatische WLAN-Verbindung deaktiviert. Der inaktive Debug-Hook ist harmlos.")
         print("Bitte Sumo neu starten; originaler AP bleibt aktiv.")
 
@@ -351,9 +398,44 @@ def retry_auto(host):
         return
     raise RuntimeError("Keine Verbindung. Nach automatischem Neustart im Sumo-WLAN erneut log abrufen.")
 
+
+def upgrade(host):
+    """Update an already configured Sumo without touching its credentials."""
+    scripts = {"clientmode.script": DHCP, "connect.sh": CONNECT, "start-hook.sh": STARTUP}
+    with open_sumo(host) as t:
+        verify(t)
+        call(t, "test -f " + FLAG + " && test -f " + CONF + " && test -x " + DIR + "/wpa_supplicant")
+        call(t, "grep -Fq SUMO_PEAP_DEBUG_HOOK " + DEBUG)
+        # Reclaim memory so the few shell operations below can fork.
+        call(t, "sync; echo 3 > /proc/sys/vm/drop_caches")
+        with ftplib.FTP(host, timeout=30) as f:
+            f.login()
+            f.cwd("/internal_000/sumo-peap")
+            for name, body in scripts.items():
+                previous=io.BytesIO()
+                f.retrbinary("RETR " + name, previous.write)
+                previous.seek(0)
+                f.storbinary("STOR " + name + ".previous", previous)
+                expected=body.encode("utf-8")
+                f.storbinary("STOR " + name + ".new", io.BytesIO(expected))
+                received=io.BytesIO()
+                f.retrbinary("RETR " + name + ".new", received.write)
+                if received.getvalue()!=expected:
+                    raise RuntimeError("Upload verification failed: " + name)
+            print("Previous scripts saved; all staged uploads verified.")
+        for name in scripts:
+            call(t, "sh -n " + DIR + "/" + name + ".new")
+            call(t, "chmod 700 " + DIR + "/" + name + ".new")
+        # Replace the startup hook last; the running WLAN processes are untouched.
+        for name in scripts:
+            call(t, "mv " + DIR + "/" + name + ".new " + DIR + "/" + name)
+        call(t, "rm -f " + RECOVERY + " && sync")
+    print("Fast Wi-Fi startup installed. Existing WLAN credentials are unchanged.")
+    print("Power cycle only after this command succeeds; previous scripts remain as .previous files.")
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=["prepare", "install", "retry", "retry-auto", "confirm", "log", "rollback"])
+    p.add_argument("action", choices=["prepare", "install", "retry", "retry-auto", "confirm", "log", "rollback", "upgrade"])
     p.add_argument("host", nargs="?", help="IP für confirm/log/rollback")
     p.add_argument("--ssid", help="Target 2.4 GHz WPA2-Personal SSID (prompted if omitted)")
     a = p.parse_args()
@@ -366,6 +448,9 @@ def main():
     elif a.action == "confirm":
         if not a.host: p.error("confirm requires the LAN IP from the router")
         confirm(a.host)
+    elif a.action == "upgrade":
+        if not a.host: p.error("upgrade requires the currently reachable robot IP")
+        upgrade(a.host)
     elif a.action == "rollback": rollback(a.host or AP)
     else:
         with open_sumo(a.host or AP) as t:
