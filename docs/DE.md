@@ -92,7 +92,7 @@ type: custom:parrot-sumo-controller
 entity: binary_sensor.parrot_sumo_online
 ```
 
-Die Karte erkennt die übrigen Entitäten desselben MQTT-Geräts selbstständig und bietet Kamera, Fahr-/Lenk-Joysticks, Stopptaste, Akku, Positionen, Sprünge, Tricks und Wartung. Beide Joysticks können gleichzeitig benutzt werden. Die Kamera nutzt MQTT-Einzelbilder (bis ca. 2 Bilder/s). Alternativ die Standardkarte [dashboard.yaml](../parrot_sumo/dashboard.yaml) nutzen.
+Die Karte erkennt die übrigen Entitäten desselben MQTT-Geräts selbstständig und bietet Kamera, Fahr-/Lenk-Joysticks, Stopptaste, Akku, Positionen, Sprünge, Tricks und Wartung. Beide Joysticks können gleichzeitig benutzt werden. Die Kamera nutzt MQTT-Einzelbilder (bis zu 8 Bilder/s), verwirft bei Engpässen alte Bilder und lädt ohne Warteschlange. Die Fahrbestätigung zeigt, ob die App den Joystick-Befehl angenommen hat. Bei Problemen können die Direkttasten unabhängig getestet werden. Alternativ die Standardkarte [dashboard.yaml](../parrot_sumo/dashboard.yaml) nutzen.
 
 Siehe [vollständige App-Dokumentation](../parrot_sumo/DOCS.md) für Konfiguration, MJPEG-Stream und Fehlerbehebung.
 
