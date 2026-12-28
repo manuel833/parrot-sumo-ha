@@ -1,122 +1,100 @@
-# Parrot Jumping Sumo für Home Assistant OS
+# Parrot Jumping Sumo — documentation
 
-Version 0.1.6 – lokale Home-Assistant-App für den originalen Jumping Sumo.
-Die App läuft in HA OS, nicht auf dem Roboter. Kein erneutes Flashen nötig.
-Standard-IP 192.168.2.1. Bei Heimnetz-Umbau die tatsächliche IP eintragen.
-Bei einem Heimnetz-Umbau am Router möglichst eine DHCP-Reservierung einrichten.
+A local ARSDK 3 to MQTT bridge for the original Jumping Sumo. It runs in Home Assistant OS/Supervised, not on the robot. No firmware flash is required to use the app.
 
-## Installieren auf HA OS
+## Getting started
 
-1. ZIP entpacken. Den vollständigen Ordner **parrot_sumo** (nicht die ZIP)
-   in den Samba-Share **addons** von Home Assistant kopieren. Der Ordner
-   muss dort direkt config.yaml, Dockerfile, bridge.js usw. enthalten.
-   Am Mac: Finder → Gehe zu → Mit Server verbinden → smb://homeassistant.local/addons
-   (alternativ die tatsächliche Home-Assistant-IP verwenden).
-   Voraussetzung: Samba share App aktiviert; alternativ Terminal/SSH mit
-   Zugriff auf /addons bzw. /local_apps verwenden. Nicht in /config/custom_components kopieren.
-2. HA: Einstellungen → Apps → App-Store → Drei-Punkte-Menü → Nach Updates suchen.
-   Unter „Lokale Apps” sollte „Parrot Jumping Sumo” erscheinen.
-3. Installieren. Der erste Build benötigt Internetzugriff auf Docker Hub und npm.
-4. Konfiguration: sumo_ip auf die tatsächliche IP einstellen. MQTT-Felder leer lassen, wenn
-   der MQTT-Broker als Mosquitto-App in HA läuft. Die App holt dessen Zugangsdaten
-   über den Supervisor. Bei externem Broker mqtt_host, mqtt_port, mqtt_tls,
-   mqtt_user und mqtt_password eintragen.
-5. App starten. Protokoll öffnen. Erfolgreich sind „MQTT verbunden” und
-   „Sumo ARSDK verbunden”. Der Sumo muss eingeschaltet und im Heimnetz sein.
-6. Einstellungen → Geräte & Dienste → MQTT → Geräte → Parrot Sumo.
-   Autodiscovery muss aktiv sein (Standard). Kein YAML in configuration.yaml nötig.
+1. Ensure the robot is powered by a suitable, undamaged battery.
+2. Make the robot reachable from Home Assistant's network. The stock AP address is `192.168.2.1`. For LAN client mode see the [optional Wi-Fi conversion guide](https://github.com/manuel833/parrot-sumo-ha/blob/main/docs/WIFI_SETUP.md).
+3. Set `sumo_ip` to the actual IPv4 address. A DHCP reservation is recommended.
+4. If using the Supervisor-managed Mosquitto app, keep MQTT host/user/password blank. Otherwise configure your own broker below.
+5. Start and open the logs; successful messages include `MQTT verbunden`, `Discovery OK` and `Sumo ARSDK verbunden`.
+6. Open Settings → Devices & Services → MQTT → Devices → Parrot Sumo. MQTT discovery should be enabled.
 
-## Bedienung
+## Configuration
 
-Automatisch angelegte Entitäten:
-* binary_sensor.parrot_sumo_online
-* sensor.parrot_sumo_battery
-* sensor.parrot_sumo_posture
-* camera.parrot_sumo_camera (JPEG-Einzelbilder über MQTT, ca. 2/s gesendet,
-  Home Assistant kann die Anzeige langsamer aktualisieren)
-* number.parrot_sumo_speed (10–40 %, Standard 20 %)
-* button.parrot_sumo_forward / backward / left / right / stop
-* button.parrot_sumo_jump_high / jump_long
+| Option | Default | Description |
+|---|---|---|
+| `sumo_ip` | `192.168.2.1` | Robot's actual IPv4 address |
+| `enable_drive` | `false` | Allow movement |
+| `enable_tricks` | `false` | Allow posture and native animation commands |
+| `enable_jump` | `false` | Additional opt-in for jumping; requires suitable power, Jumper posture and battery guard |
+| `camera_enabled` | `false` | Enable video reception |
+| `drive_ms` | `450` | Duration of each movement pulse (100–700 ms) |
+| `mjpeg_port` | `0` | Optional standalone HTTP stream; 0 disables it |
+| `mqtt_host` | empty | Supervisor-managed Mosquitto, or custom broker |
+| `mqtt_port` | `1883` | Custom MQTT port |
+| `mqtt_tls` | `false` | TLS for custom MQTT broker |
+| `mqtt_user` / `mqtt_password` | empty | Optional custom broker login |
 
-Fahrbefehle wirken standardmäßig 450 ms, keine Dauerschaltung.
-Bei Telemetrieverlust setzt die Bridge den Sollwert auf null und verbindet
-sich neu. Sie kann bei unterbrochenem Funk jedoch keinen garantierten Stopp
-am Fahrzeug auslösen. Retained MQTT-Befehle werden ignoriert. Für den
-ersten Test muss die Stromversorgung zuverlässig und für Motorlast geeignet
-sein. Nicht mit einem beschädigten LiPo betreiben. Erst danach
-enable_drive auf true setzen, App neu starten und Räder zunächst frei
-drehen lassen. enable_jump bleibt standardmäßig false; nur mit geeignetem
-intaktem Akku, freier Umgebung und Jumper-Position aktivieren.
-Springen benötigt zusätzlich >=30 % gemeldeten Akku und keine Akkuwarnung.
-Die Sprungmechanik ist nicht für einen Test mit provisorischer Versorgung gedacht.
+After changing app settings, restart the app. Do not publish your options file, broker credentials or robot network details.
 
-Die Datei dashboard.yaml ist eine einzelne manuelle Lovelace-Karte:
-Dashboard bearbeiten → Karte hinzufügen → Manuell → kompletten Inhalt
-einfügen. Falls HA die IDs wegen vorhandener gleichnamiger Entitäten ändert,
-die IDs im YAML anpassen.
+## Entities
 
-## Positionen und Tricks (0.1.6)
+Default entity IDs (Home Assistant may assign suffixes if IDs already exist):
 
-Mit intaktem Akku, freier Umgebung und direkter Sicht auf den Roboter
-`enable_tricks: true` aktivieren. Neue MQTT-Buttons: posture_standing,
-posture_jumper, posture_kicker sowie trick_spin, trick_tap, trick_slow_shake,
-trick_metronome, trick_ondulation, trick_spin_jump, trick_spin_posture,
-trick_spiral und trick_slalom (jeweils button.parrot_sumo_...). Die
-Tricks verwenden die Firmware-eigenen Animationen, keine künstlichen
-Fahrsequenzen. Dreh-Sprung braucht zusätzlich `enable_jump: true`
-und die Jumper-Position. STOP bricht die Animation ab; ein Fahrbefehl
-unterbricht einen Trick. Bei Verbindungsverlust ist ein Stopp nicht
-garantiert. Nicht mit provisorischer Stromversorgung ausprobieren.
+- `binary_sensor.parrot_sumo_online`
+- `sensor.parrot_sumo_battery`, `sensor.parrot_sumo_posture`
+- `camera.parrot_sumo_camera`
+- `number.parrot_sumo_speed` (10–40%)
+- `button.parrot_sumo_forward`, `backward`, `left`, `right`, `stop`
+- `button.parrot_sumo_posture_standing`, `posture_jumper`, `posture_kicker`
+- `button.parrot_sumo_jump_high`, `jump_long`
+- `button.parrot_sumo_trick_spin`, `trick_tap`, `trick_slow_shake`, `trick_metronome`, `trick_ondulation`, `trick_spin_jump`, `trick_spin_posture`, `trick_spiral`, `trick_slalom`
 
-## Erweiterte Fernsteuerung
+All abbreviated buttons use the same `button.parrot_sumo_` prefix. Unavailable buttons mean a feature or connectivity guard is not satisfied. An MQTT button that has never been pressed may show `unknown`; that alone does not mean the button is blocked.
 
-Optional controller.js als JavaScript-Modul-Ressource im Dashboard registrieren
-und controller.yaml als manuelle Karte hinzufügen. Die Karte nutzt dieselben
-MQTT-Entitäten. Gedrückthalten sendet wiederholt kurze Fahrimpulse; Loslassen
-sendet STOP. Bei Netzwerkverlust ist STOP nicht garantiert, daher immer
-in direkter Sichtweite steuern und nur mit intakter Stromversorgung.
+### Controller dashboard
 
-## Optional: echter MJPEG-Stream für go2rtc / HA
+**Option A — built-in cards:** copy [dashboard.yaml](https://github.com/manuel833/parrot-sumo-ha/blob/main/parrot_sumo/dashboard.yaml) into a manual Lovelace card.
 
-In der App-Konfiguration mjpeg_port auf z. B. 8098 setzen und neu starten.
-Nur im vertrauenswürdigen LAN verwenden, der Endpunkt selbst hat keine
-Authentifizierung; niemals ins Internet weiterleiten.
-* Stream: http://HA-IP:8098/stream.mjpg
-* Standbild: http://HA-IP:8098/snapshot.jpg
+**Option B — custom controller:** download [controller.js](https://github.com/manuel833/parrot-sumo-ha/blob/main/parrot_sumo/controller.js) (use GitHub's raw/download button) to Home Assistant's `/config/www/parrot-sumo/controller.js`. Register the URL `/local/parrot-sumo/controller.js?v=1` as a JavaScript module in Settings → Dashboards → Resources. A YAML-mode resource setup must register the same URL under its existing Lovelace resources. Add a manual card:
 
-HA: Einstellungen → Geräte & Dienste → Integration hinzufügen → MJPEG IP Camera,
-beide URLs eintragen. Im Dashboard die Kamera-Entität ersetzen und
-camera_view: live setzen. Alternativ die Stream-URL in go2rtc verwenden.
+```yaml
+type: custom:parrot-sumo-controller
+title: Parrot Sumo
+```
 
-## Fehlerbehebung
+Hard-refresh the dashboard after updating the resource (increment its version query string after replacing the file). The dashboard uses standard MQTT entities, not direct commands to the robot. A held directional button sends short pulses; release, focus loss or STOP requests neutral movement. On a PC use arrows/WASD after focusing the directional pad.
 
-* MQTT verbunden, aber keine Entitäten: MQTT-Integration/Discovery prüfen;
-  falls Berechtigungen eingeschränkt sind, homeassistant/# und parrot_sumo/# zulassen.
-* Sumo offline: Die Bridge versucht nach 3, 6, 12 und höchstens 15 Sekunden erneut zu verbinden. Wiederholte Offline-Meldungen sind auf etwa eine pro Minute begrenzt.
-* Sumo Discovery Timeout: Verbindung von HA zu 192.168.2.1 TCP 44444 prüfen.
-  Keine andere Fernsteuerungs-App während des Tests verwenden.
-* Keine UDP-Telemetrie: HA muss UDP 43210 vom Sumo erreichen; VLAN/Firewall
-  prüfen. Sumo akzeptiert normalerweise die Discovery und den UDP-Port 54321.
-* Keine Kamera: camera_enabled prüfen. Seit 0.1.4 ist die Kamera standardmäßig aus und wird pro Verbindung nur einmal angefordert. Nach zwei frühen Verbindungsabbrüchen ohne Kamerabild wird die Kamera bis zum App-Neustart deaktiviert. Im normalen Betrieb verbindet sich die Kamera nach Neustart des Roboters automatisch wieder.
-* MQTT-Kamera zeigt kein flüssiges Video: optionalen MJPEG-Endpunkt nutzen.
-* Rückgängig: App stoppen/deinstallieren. Das verändert den Sumo weder
-  beim Installieren noch beim Deinstallieren. Retained Discovery-Einträge
-  ggf. im MQTT-Broker für homeassistant/+/parrot_sumo_+/config einzeln löschen
-  (MQTT-Wildcards sind nur zum Abonnieren, nicht zum Publizieren).
-* Telnet auf dem Sumo ist als root ohne Passwort zugänglich. Möglichst
-  eigenes IoT-Netz, keine Portweiterleitungen zum Sumo.
+## Tricks and jumping
 
-## Quelle und Teststand
+Native posture and animation commands use the original firmware, not programmed driving patterns. Enable tricks only with a healthy supply and enough unobstructed space. Jumping uses a separate permission and additionally requires Jumper posture, sufficient reported battery and no battery warning. Spin Jump requires both trick and jump permission. Ordinary drive release does not issue emergency jump commands.
 
-ARSDK-3-Paketstruktur aus https://github.com/alronz/node-sumo
-(Commit c619bd6e9e523dfa93901fba20977b9cea374aa3, MIT; Lizenz beiliegend).
-Transport für UDP-Telemetrie, MJPEG-Zusammensetzung, Statusüberwachung
-und begrenzte Fahrt adaptiert. MQTT-Integration nach offizieller HA-Doku:
-https://www.home-assistant.io/integrations/mqtt/
-https://www.home-assistant.io/integrations/camera.mqtt/
-https://developers.home-assistant.io/docs/apps/configuration/
+STOP requests cancellation of an active animation or jump; it is not a guaranteed physical emergency stop if network or power is lost. Keep the robot in sight, stay clear of wheels and jump mechanism, and begin with wheels safely supported. Never jump with a damaged battery or unsuitable temporary power supply. The firmware's reported battery percentage is not proof of a healthy battery.
 
-Getestet: Node-Syntax, ARSDK-Paketaufbau, ACK/Pong, Batterie, JPEG-Fragmente,
-TCP-Discovery und UDP-Testserver, automatischer Stopp nach Ablauf.
-Nicht getestet: echte Hardware, HA-Supervisor-Installationsbuild und tatsächliche
-MQTT-Discovery in einer realen HA-Instanz. Version 0.1.4 ist ein erster Teststand.
+## Camera
+
+Set `camera_enabled: true`, then restart the app. The bridge observes the negotiated ARStream ACK policy and publishes complete JPEG frames to MQTT at a limited rate. MQTT camera updates may be slower than the original camera frame rate.
+
+For a faster compatible client, set `mjpeg_port` to a free port, e.g. 8098. The app provides:
+
+- `http://HA_IP:8098/stream.mjpg`
+- `http://HA_IP:8098/snapshot.jpg`
+
+Replace `HA_IP` with your own Home Assistant host address. Configure the **MJPEG IP Camera** integration with these URLs, or use a compatible local stream client. The endpoint has no authentication; keep it on a trusted isolated network and never port-forward it.
+
+After a normal robot power cycle the camera reconnects. Two consecutive early connection losses without a valid JPEG may temporarily disable camera streaming until the app restarts, to avoid repeatedly crashing legacy firmware.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Sumo offline / EHOSTUNREACH | Is it powered, booted and reachable from the HA host? After the WLAN conversion allow around 90 seconds for boot and DHCP. |
+| TCP discovery refused | Verify the actual address and ensure no other controller is connected; robot's `dragon-prog` must listen on TCP 44444. |
+| No UDP telemetry | Permit local UDP from/to the robot, including controller receive port 43210 and negotiated robot destination port (normally 54321). No WAN forwarding. |
+| No entities | Enable MQTT discovery and ensure broker ACLs permit `homeassistant/#` and `parrot_sumo/#`. |
+| Buttons disabled | Check app permissions, connection, battery, posture and alerts. For a recently updated custom card, hard-refresh the browser. |
+| Camera unavailable | Enable it, check `Kamera Diagnose` and look for valid JPEG frames. If the device advertises USB video but no frames, the physical camera connector may be loose; inspect only with power disconnected. |
+| Repeated errors when off | App retries after 3, 6, 12 and then 15 seconds, with repeated offline logs limited to roughly once per minute. |
+| Limited RAM | Old Sumo hardware has about 28 MB usable RAM. Do not delete system files or replace firmware binaries. Advanced users may inspect with `free` and `netstat -lntp` on their own robot. |
+
+## Privacy, security, and removal
+
+This app does not require a cloud account. The robot's stock operating system is old and exposes unauthenticated root Telnet and FTP. Use a dedicated trusted IoT network with appropriate firewall rules; never expose the robot or the optional MJPEG endpoint to the internet. Redact network details, device identifiers, passwords and logs before attaching them to a public issue.
+
+Stopping or removing the Home Assistant app does not change the robot. If you used the optional Wi-Fi conversion tool, follow its separate rollback procedure to disable the startup hook. MQTT discovery is retained: remove the device/entities through Home Assistant or clear only the corresponding retained discovery entries from your broker if desired.
+
+## Compatibility and attribution
+
+Experimental community software. Verified on one original Sumo; other variants and all physical trick combinations are not yet verified. See the [README](https://github.com/manuel833/parrot-sumo-ha), [German guide](https://github.com/manuel833/parrot-sumo-ha/blob/main/docs/DE.md), and [third-party notices](https://github.com/manuel833/parrot-sumo-ha/blob/main/THIRD_PARTY.md). ARSDK packet layout adapted from node-sumo (MIT, Acision/The Hybrid Group); its license is included.

@@ -1,7 +1,8 @@
 name: Parrot Jumping Sumo
-version: "0.1.6"
+version: "0.1.7"
 slug: parrot_sumo
-description: Lokale MQTT-Bridge für Parrot Jumping Sumo (ARSDK 3)
+description: Local MQTT control, live camera, native tricks and telemetry for Parrot Jumping Sumo
+url: https://github.com/manuel833/parrot-sumo-ha
 arch:
   - amd64
   - aarch64

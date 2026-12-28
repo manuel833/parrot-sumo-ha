@@ -1,3 +1,8 @@
+## 0.1.7
+- Add original app icon and logo, improve repository and store presentation.
+- Publish a generalized optional Wi-Fi client-mode installer and bilingual setup/recovery documentation.
+- No changes to the previously tested robot-control protocol.
+
 ## 0.1.6
 - Use adaptive reconnect delay (3, 6, 12, 15 seconds) and log repeated offline status only once per minute.
 - Do not retry alternate discovery formats when TCP could not connect at all.

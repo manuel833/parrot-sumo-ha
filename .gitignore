@@ -2,3 +2,8 @@ node_modules/
 .env
 .DS_Store
 options.json
+
+# Local Wi-Fi installer downloads and Python caches
+tools/wifi/Jumping-PEAP/
+__pycache__/
+*.pyc
