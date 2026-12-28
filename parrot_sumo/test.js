@@ -1,7 +1,7 @@
 'use strict';
 const {test}=require('node:test');
 const assert=require('node:assert/strict');
-const {Sumo,frames}=require('./transport');
+const {Sumo,frames,retryDelay}=require('./transport');
 test('ARNETWORK frame header and multiple frames',()=>{
   const s=new Sumo('127.0.0.1');
   const a=s.packet(2,10,Buffer.from([3,0,0,0,1,20,0]));
@@ -148,4 +148,21 @@ test('controller accepts never-pressed buttons but rejects unavailable buttons a
   assert.equal(card._available('button.used'),true);
   assert.equal(card._available('sensor.test'),false);
   assert.equal(card._available('button.missing'),false);
+});
+
+test('connection retry delay grows but remains bounded',()=>{
+  assert.deepEqual([1,2,3,4,5,50].map(retryDelay),[3000,6000,12000,15000,15000,15000]);
+});
+test('unreachable TCP port skips all alternate discovery variants',async(t)=>{
+  const net=require('node:net');
+  const tcp=net.createServer();
+  await new Promise((resolve,reject)=>{tcp.once('error',reject);tcp.listen(0,'127.0.0.1',resolve);});
+  const port=tcp.address().port;
+  await new Promise(resolve=>tcp.close(resolve));
+  const s=new Sumo('127.0.0.1',{receivePort:43223,discoveryPort:port,camera:false});
+  t.after(()=>s.close());
+  let attempts=0;const original=s.discover.bind(s);
+  s.discover=v=>{attempts++;return original(v);};
+  await assert.rejects(s.connect(),e=>e.unreachable&&e.code==='ECONNREFUSED');
+  assert.equal(attempts,1);
 });

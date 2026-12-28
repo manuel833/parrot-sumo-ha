@@ -1,5 +1,5 @@
 name: Parrot Jumping Sumo
-version: "0.1.5"
+version: "0.1.6"
 slug: parrot_sumo
 description: Lokale MQTT-Bridge für Parrot Jumping Sumo (ARSDK 3)
 arch:

@@ -3,8 +3,8 @@ const fs=require('node:fs');
 const http=require('node:http');
 const net=require('node:net');
 const mqtt=require('mqtt');
-const {Sumo}=require('./transport');
-const VERSION='0.1.5', ID='parrot_sumo', BASE='parrot_sumo';
+const {Sumo,retryDelay}=require('./transport');
+const VERSION='0.1.6', ID='parrot_sumo', BASE='parrot_sumo';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,enable_tricks:false,camera_enabled:false,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
 if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
@@ -135,34 +135,49 @@ async function main(){
     });
     server.on('error',e=>console.error('MJPEG:',e.message));server.listen(cfg.mjpeg_port,'0.0.0.0',()=>console.log('MJPEG auf HA-IP:'+cfg.mjpeg_port+'/stream.mjpg (nur LAN; ohne Authentifizierung)'));
   }
+  let failures=0,lastRetryLog=0,cameraFailedStarts=0;
   while(!exiting){
+    let failureReason='Verbindung unterbrochen',sessionStarted=0;
     try{
       battery=null;posture=null;alert=null;lastFrame=0;jpeg=null;pub('battery','None');pub('posture','Unbekannt');
-      console.log('Verbinde Sumo an',cfg.sumo_ip+':44444');
       await robot.connect();
       const until=Date.now()+10000;
       while(!exiting&&!robot.alive()&&Date.now()<until)await sleep(250);
       if(!robot.alive())throw Error('Keine ARSDK UDP-Telemetrie; Port 43210 prüfen.');
-      online=true;console.log('Sumo ARSDK verbunden, UDP-Port',robot.c2dPort);
+      online=true;failures=0;lastRetryLog=0;sessionStarted=Date.now();
+      console.log('Sumo ARSDK verbunden, UDP-Port',robot.c2dPort);
       pub('online','ON');available();
       if(robot.camera){
         console.log('Kamera einmal aktivieren, ARStream ACK-Intervall:',robot.videoAckInterval);
         robot.videoEnable();
       }
-      const sessionStarted=Date.now();
       let refresh=0, cameraDiagnostic=false;
       while(!exiting&&robot.alive()){
         if(Date.now()-refresh>=15000){robot.command(0,4,0);if(robot.camera&&!cameraDiagnostic&&Date.now()-sessionStarted>=15000&&Date.now()-lastFrame>5000){console.log('Kamera Diagnose:',JSON.stringify(robot.videoStats));cameraDiagnostic=true;}refresh=Date.now();}
         available();await sleep(1000);
       }
-    }catch(e){console.error('Sumo:',e.message);}
+    }catch(e){failureReason=e.unreachable?(e.code||'Netzwerk nicht erreichbar'):e.message;}
     finally{
+      // Ordinary power-off after healthy streaming is not a camera fault.
+      // Only consecutive very early disconnects without any JPEG trip the guard.
       if(!exiting&&online&&robot.camera){
-        console.warn('Verbindung mit aktivierter Kamera verloren; Kamera bis zum nächsten App-Neustart deaktiviert.');
-        robot.camera=false;
+        if(lastFrame)cameraFailedStarts=0;
+        else if(Date.now()-sessionStarted<20000)cameraFailedStarts++;
+        else cameraFailedStarts=0;
+        if(cameraFailedStarts>=2){
+          console.warn('Zwei frühe Verbindungsabbrüche ohne Kamerabild; Kamera bis zum nächsten App-Neustart deaktiviert.');
+          robot.camera=false;
+        }
       }
       online=false;robot.close();pub('online','OFF');available();for(const res of streams)res.end();streams.clear();}
-    if(!exiting)await sleep(3000);
+    if(!exiting){
+      const delay=retryDelay(++failures);
+      if(!lastRetryLog||Date.now()-lastRetryLog>=60000){
+        console.log('Sumo offline – warte auf '+cfg.sumo_ip+' ('+failureReason+'). Nächster Versuch in '+delay/1000+' s.');
+        lastRetryLog=Date.now();
+      }
+      await sleep(delay);
+    }
   }
 }
 async function shutdown(){

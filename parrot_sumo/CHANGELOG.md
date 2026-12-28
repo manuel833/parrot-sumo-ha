@@ -1,3 +1,9 @@
+## 0.1.6
+- Use adaptive reconnect delay (3, 6, 12, 15 seconds) and log repeated offline status only once per minute.
+- Do not retry alternate discovery formats when TCP could not connect at all.
+- Keep camera enabled across ordinary power cycles after successful streaming; disable only after two consecutive early failures without JPEG.
+- Fix controller button availability before first press.
+
 ## 0.1.5
 - Add native firmware posture commands (standing, jumper, kicker) and nine animation commands.
 - Expose MQTT buttons and add controller sections for positions and tricks.

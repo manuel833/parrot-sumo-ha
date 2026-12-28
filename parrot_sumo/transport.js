@@ -5,6 +5,8 @@ const {EventEmitter} = require('node:events');
 const net = require('node:net');
 const dgram = require('node:dgram');
 
+// Short initial retries, then a bounded interval while the robot is off.
+function retryDelay(failures){return Math.min(15000,3000*2**Math.min(Math.max(0,failures-1),3));}
 function frames(packet) {
   const result = [];
   for (let i=0; i+7<=packet.length;) {
@@ -105,7 +107,11 @@ class Sumo extends EventEmitter {
           response=await this.discover(variant);
           console.log('Discovery OK:',variant.name,JSON.stringify(response));
           break;
-        }catch(e){previous=e;console.log('Discovery '+variant.name+': '+e.message);}
+        }catch(e){
+          previous=e;
+          // Alternative JSON formats only make sense if TCP actually connected.
+          if(e.unreachable)throw e;
+        }
       }
       if(!response)throw previous||new Error('Discovery failed');
       if(response.status!==undefined&&Number(response.status)!==0) throw new Error('Sumo refused connection: '+response.status);
@@ -134,7 +140,7 @@ class Sumo extends EventEmitter {
   discover(variant){
     return new Promise((resolve,reject)=>{
       const sock=this.tcp=net.createConnection({host:this.ip,port:this.discoveryPort});
-      let data=Buffer.alloc(0),settled=false;
+      let data=Buffer.alloc(0),settled=false,tcpConnected=false;
       const finish=(error,response)=>{
         if(settled)return;settled=true;sock.destroy();
         if(error)reject(error);else resolve(response);
@@ -142,9 +148,14 @@ class Sumo extends EventEmitter {
       const detail=()=>data.length
         ? data.length+' Bytes, Anfang (hex): '+data.subarray(0,128).toString('hex')
         : '0 Bytes Antwort';
-      sock.setTimeout(4000,()=>finish(new Error('Timeout; '+detail())));
-      sock.on('error',e=>finish(new Error(e.message+'; '+detail())));
-      sock.on('connect',()=>{sock.setNoDelay(true);sock.write(variant.request);});
+      const fail=(message,code)=>{
+        const error=new Error(message+'; '+detail());
+        error.code=code;error.unreachable=!tcpConnected;
+        finish(error);
+      };
+      sock.setTimeout(4000,()=>fail('Timeout','ETIMEDOUT'));
+      sock.on('error',e=>fail(e.message,e.code));
+      sock.on('connect',()=>{tcpConnected=true;sock.setNoDelay(true);sock.write(variant.request);});
       sock.on('data',chunk=>{
         data=Buffer.concat([data,chunk]);
         if(data.length>16384){finish(new Error('Discovery response too long'));return;}
@@ -154,7 +165,7 @@ class Sumo extends EventEmitter {
           finish(null,reply);
         }catch{}
       });
-      sock.on('close',()=>finish(new Error('TCP geschlossen; '+detail())));
+      sock.on('close',()=>fail('TCP geschlossen','ECONNCLOSED'));
     });
   }
   receive(packet) {
@@ -194,4 +205,4 @@ class Sumo extends EventEmitter {
     try{this.udp?.close();}catch{}this.udp=null;
   }
 }
-module.exports={Sumo,frames};
+module.exports={Sumo,frames,retryDelay};

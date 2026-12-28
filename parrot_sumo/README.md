@@ -1,6 +1,6 @@
 # Parrot Jumping Sumo für Home Assistant OS
 
-Version 0.1.5 – lokale Home-Assistant-App für den originalen Jumping Sumo.
+Version 0.1.6 – lokale Home-Assistant-App für den originalen Jumping Sumo.
 Die App läuft in HA OS, nicht auf dem Roboter. Kein erneutes Flashen nötig.
 Standard-IP 192.168.2.1. Bei Heimnetz-Umbau die tatsächliche IP eintragen.
 Bei einem Heimnetz-Umbau am Router möglichst eine DHCP-Reservierung einrichten.
@@ -55,7 +55,7 @@ Dashboard bearbeiten → Karte hinzufügen → Manuell → kompletten Inhalt
 einfügen. Falls HA die IDs wegen vorhandener gleichnamiger Entitäten ändert,
 die IDs im YAML anpassen.
 
-## Positionen und Tricks (0.1.5)
+## Positionen und Tricks (0.1.6)
 
 Mit intaktem Akku, freier Umgebung und direkter Sicht auf den Roboter
 `enable_tricks: true` aktivieren. Neue MQTT-Buttons: posture_standing,
@@ -92,11 +92,12 @@ camera_view: live setzen. Alternativ die Stream-URL in go2rtc verwenden.
 
 * MQTT verbunden, aber keine Entitäten: MQTT-Integration/Discovery prüfen;
   falls Berechtigungen eingeschränkt sind, homeassistant/# und parrot_sumo/# zulassen.
+* Sumo offline: Die Bridge versucht nach 3, 6, 12 und höchstens 15 Sekunden erneut zu verbinden. Wiederholte Offline-Meldungen sind auf etwa eine pro Minute begrenzt.
 * Sumo Discovery Timeout: Verbindung von HA zu 192.168.2.1 TCP 44444 prüfen.
   Keine andere Fernsteuerungs-App während des Tests verwenden.
 * Keine UDP-Telemetrie: HA muss UDP 43210 vom Sumo erreichen; VLAN/Firewall
   prüfen. Sumo akzeptiert normalerweise die Discovery und den UDP-Port 54321.
-* Keine Kamera: camera_enabled prüfen. Seit 0.1.4 ist die Kamera standardmäßig aus und wird pro Verbindung nur einmal angefordert. Bei Verbindungsverlust mit aktiver Kamera wird sie bis zum App-Neustart deaktiviert.
+* Keine Kamera: camera_enabled prüfen. Seit 0.1.4 ist die Kamera standardmäßig aus und wird pro Verbindung nur einmal angefordert. Nach zwei frühen Verbindungsabbrüchen ohne Kamerabild wird die Kamera bis zum App-Neustart deaktiviert. Im normalen Betrieb verbindet sich die Kamera nach Neustart des Roboters automatisch wieder.
 * MQTT-Kamera zeigt kein flüssiges Video: optionalen MJPEG-Endpunkt nutzen.
 * Rückgängig: App stoppen/deinstallieren. Das verändert den Sumo weder
   beim Installieren noch beim Deinstallieren. Retained Discovery-Einträge
