@@ -4,17 +4,17 @@ const http=require('node:http');
 const net=require('node:net');
 const path=require('node:path');
 const {parseDrive}=require('./control');
-const {upgradeWifi}=require('./maintenance');
+const {runWifiCommand,WIFI_VERSION}=require('./maintenance');
 const mqtt=require('mqtt');
 const {Sumo,retryDelay}=require('./transport');
-const VERSION='0.2.0', ID='parrot_sumo', BASE='parrot_sumo';
+const VERSION='0.2.1', ID='parrot_sumo', BASE='parrot_sumo';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,enable_tricks:false,enable_maintenance:false,camera_enabled:false,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
 if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
 if(!Number.isInteger(cfg.drive_ms)||cfg.drive_ms<100||cfg.drive_ms>700)throw Error('drive_ms: 100–700');
 if(!Number.isInteger(cfg.mjpeg_port)||cfg.mjpeg_port<0||cfg.mjpeg_port>65535)throw Error('mjepg_port ungültig');
 let mqttClient, exiting=false, online=false, speed=20, battery=null, posture=null, alert=null, lastFrame=0, lastPub=0, jpeg=null;
-let maintaining=false, maintenanceStatus='idle';
+let maintaining=false, maintenanceStatus='idle', installedWifi='unverified', maintenanceProgress=0, maintenanceMessage='Noch nicht geprüft';
 const streams=new Set(), retained=new Map();
 const postures={posture_standing:[0,'Aufrichten / Balance','mdi:human-handsup'],posture_jumper:[1,'Sprungposition','mdi:arrow-up-bold-box'],posture_kicker:[2,'Kicker-Position','mdi:soccer']};
 const tricks={trick_spin:[1,'Drehung','mdi:rotate-right'],trick_tap:[2,'Klopfen','mdi:gesture-tap'],trick_slow_shake:[3,'Wackeln','mdi:vibrate'],trick_metronome:[4,'Metronom','mdi:metronome'],trick_ondulation:[5,'Welle','mdi:wave'],trick_spin_jump:[6,'Dreh-Sprung','mdi:rotate-orbit'],trick_spin_posture:[7,'Drehung & Position','mdi:rotate-3d-variant'],trick_spiral:[8,'Spirale','mdi:spiral'],trick_slalom:[9,'Slalom','mdi:sine-wave']};
@@ -31,11 +31,17 @@ function pub(path,value,retain=true){
 function available(){
   pub('bridge','online');pub('robot',online?'online':'offline');
   pub('maintenance',online&&cfg.enable_maintenance&&!maintaining?'online':'offline');
+  pub('maintenance_update',cfg.enable_maintenance&&(online||maintaining)?'online':'offline');
   pub('drive',online&&!maintaining&&cfg.enable_drive?'online':'offline');
   pub('jump',online&&!maintaining&&cfg.enable_drive&&cfg.enable_jump&&posture===1&&battery!==null&&battery>=30&&alert!==1&&alert!==2?'online':'offline');
   pub('tricks',tricksAllowed()?'online':'offline');
   pub('trick_jump',jumpsAllowed()?'online':'offline');
   pub('camera_status',online&&robot.camera&&Date.now()-lastFrame<5000?'online':'offline');
+}
+function publishMaintenance(){
+  pub('wifi_update_status',maintenanceStatus);
+  pub('wifi_update_detail',JSON.stringify({message:maintenanceMessage,progress:maintenanceProgress,installed_version:installedWifi,latest_version:WIFI_VERSION,enabled:cfg.enable_maintenance}));
+  pub('wifi_update_version',JSON.stringify({installed_version:installedWifi,latest_version:WIFI_VERSION,title:'Sumo Wi-Fi startup scripts',release_url:'https://github.com/manuel833/parrot-sumo-ha/blob/main/docs/WIFI_SETUP.md',release_summary:'Verified script-only upgrade; saved credentials unchanged. Manual reboot after successful installation.',update_percentage:maintaining&&maintenanceStatus==='running'?maintenanceProgress:null}));
 }
 const dev={identifiers:[ID],name:'Parrot Sumo',manufacturer:'Parrot',model:'Jumping Sumo',sw_version:VERSION};
 function discover(){
@@ -52,8 +58,10 @@ function discover(){
   entity('number','speed','Geschwindigkeit',{command_topic:BASE+'/cmd/speed',state_topic:BASE+'/speed',min:10,max:40,step:5,mode:'slider',unit_of_measurement:'%',icon:'mdi:speedometer'},['bridge','drive']);
   entity('text','joystick','Joystick command',{command_topic:BASE+'/cmd/joystick',min:17,max:22,pattern:'^-?[0-9]{1,2},-?[0-9]{1,2},[0-9]{13}$',retain:false,qos:0,optimistic:false,state_topic:BASE+'/joystick_state',icon:'mdi:gamepad-variant'},['bridge','drive']);
   entity('button','wifi_update','WLAN-Startskript aktualisieren',{command_topic:BASE+'/cmd/wifi_update',payload_press:'PRESS',entity_category:'config',icon:'mdi:update'},['bridge','maintenance']);
-  entity('sensor','wifi_update_status','WLAN-Update Status',{state_topic:BASE+'/wifi_update_status',entity_category:'diagnostic',icon:'mdi:update'},['bridge']);
-  pub('wifi_update_status',maintenanceStatus);pub('joystick_state','0,0,0000000000000');
+  entity('button','wifi_check','WLAN-Update prüfen',{command_topic:BASE+'/cmd/wifi_check',payload_press:'PRESS',entity_category:'diagnostic',icon:'mdi:magnify'},['bridge','maintenance']);
+  entity('update','wifi_scripts','WLAN-Startskripte',{state_topic:BASE+'/wifi_update_version',command_topic:BASE+'/cmd/wifi_install',payload_install:'INSTALL',device_class:'firmware',entity_category:'config',retain:false,qos:0},['bridge','maintenance_update']);
+  entity('sensor','wifi_update_status','WLAN-Update Status',{state_topic:BASE+'/wifi_update_status',json_attributes_topic:BASE+'/wifi_update_detail',entity_category:'diagnostic',icon:'mdi:update'},['bridge']);
+  publishMaintenance();pub('joystick_state','0,0,0000000000000');
   entity('camera','camera','Kamera',{topic:BASE+'/jpeg'},['bridge','camera_status']);
   for(const [id,name,icon,paths] of [
     ['forward','Vorwärts','mdi:arrow-up-bold',['bridge','drive']],
@@ -93,7 +101,8 @@ function command(topic,buf,packet){
   if(!topic.startsWith(BASE+'/cmd/'))return;
   const val=buf.toString();
   if(key==='stop'&&val==='PRESS'){robot.cancel();return;}
-  if(key==='wifi_update'&&val==='PRESS'){void startMaintenance();return;}
+  if((key==='wifi_update'&&val==='PRESS')||(key==='wifi_install'&&val==='INSTALL')){void startMaintenance('upgrade');return;}
+  if(key==='wifi_check'&&val==='PRESS'){void startMaintenance('status');return;}
   if(maintaining)return;
   if(!robot.alive()||!online||!cfg.enable_drive)return;
   if(key==='speed'){const n=Number(val);if(Number.isFinite(n)&&n>=10&&n<=40){speed=Math.round(n);pub('speed',speed);}return;}
@@ -121,17 +130,24 @@ function command(topic,buf,packet){
     robot.jump(key==='jump_high');
   }
 }
-async function startMaintenance(){
+async function startMaintenance(action){
   if(maintaining||!cfg.enable_maintenance||!online||!robot.alive())return;
-  maintaining=true;maintenanceStatus='running';pub('wifi_update_status',maintenanceStatus);available();
-  robot.cancel();
+  maintaining=true;maintenanceStatus=action==='upgrade'?'running':'checking';maintenanceProgress=0;
+  maintenanceMessage=action==='upgrade'?'Bereite Sumo vor…':'Prüfe installierte Skripte…';
+  publishMaintenance();available();robot.cancel();
+  let firstVersion=null;
   try{
     await sleep(250);robot.close();
-    console.log('WLAN-Update: vorhandene Installation wird geprüft und gesichert.');
-    await upgradeWifi(cfg.sumo_ip,{onLog:line=>console.log('WLAN-Update:',line)});
-    maintenanceStatus='success';console.log('WLAN-Update erfolgreich. Sumo bei stabiler Stromversorgung manuell neu starten.');
-  }catch(e){maintenanceStatus='failed';console.error('WLAN-Update:',e.message);}
-  finally{maintaining=false;pub('wifi_update_status',maintenanceStatus);available();}
+    console.log('WLAN-Wartung:',action);
+    await runWifiCommand(cfg.sumo_ip,{action,onLog:line=>console.log('WLAN-Wartung:',line),
+      onProgress:(percent,label)=>{maintenanceProgress=percent;maintenanceMessage=label;publishMaintenance();},
+      onVersion:version=>{if(firstVersion===null)firstVersion=version;installedWifi=version;publishMaintenance();}});
+    if(action==='upgrade'&&installedWifi!==WIFI_VERSION)throw Error('Keine bestätigte Zielversion.');
+    maintenanceStatus=installedWifi===WIFI_VERSION?(action==='upgrade'&&firstVersion!==WIFI_VERSION?'success':'current'):'available';
+    maintenanceProgress=100;
+    maintenanceMessage=maintenanceStatus==='success'?'Update verifiziert. Sumo manuell neu starten.':maintenanceStatus==='current'?'WLAN-Startskripte sind bereits aktuell.':'Skripte geprüft. Update verfügbar.';
+  }catch(e){maintenanceStatus='failed';maintenanceMessage=e.message;console.error('WLAN-Wartung:',e.message);}
+  finally{maintaining=false;publishMaintenance();available();}
 }
 function installCard(){
   // Only install this app's own static resource; do not edit HA storage/configuration.

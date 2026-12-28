@@ -211,3 +211,21 @@ test('maintenance invokes only the known installer, with validated IP and no she
   assert.equal(launched.opts.shell,undefined);
   await assert.rejects(upgradeWifi('192.0.2.10; reboot',{spawnProcess}),/Invalid/);
 });
+
+test('maintenance parses partial progress, verified version and real error',async()=>{
+  const {runWifiCommand}=require('./maintenance');
+  const {EventEmitter}=require('node:events');
+  const {PassThrough}=require('node:stream');
+  const seen=[];
+  const spawnProcess=()=>{
+    const child=new EventEmitter();child.stdout=new PassThrough();child.stderr=new PassThrough();
+    process.nextTick(()=>{
+      child.stdout.write('SUMO_UPDATE_STEP=20|Über');
+      child.stdout.write('tragen\nSUMO_UPDATE_VERSION=0.2.1\n');
+      child.stderr.write('Abbruch: WLAN-Aktivierung fehlt.\n');
+      child.emit('close',1);
+    });return child;
+  };
+  await assert.rejects(runWifiCommand('192.0.2.10',{spawnProcess,onProgress:(p,m)=>seen.push([p,m]),onVersion:v=>seen.push(v)}),/WLAN-Aktivierung fehlt/);
+  assert.deepEqual(seen,[[20,'Übertragen'],'0.2.1']);
+});

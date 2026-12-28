@@ -68,29 +68,47 @@ class WifiConfigTests(unittest.TestCase):
             self.assertIn("stock AP active for this boot", (root / "data/sumo-peap.log").read_text())
             self.assertTrue((root / "data/sumo-peap-enabled").exists())
 
-    def test_upgrade_verifies_staged_scripts_before_replacing_hook(self):
+    def test_telnet_stage_verifies_scripts_and_preserves_backup(self):
+        import hashlib
+        import base64
+        import shlex
         from unittest.mock import MagicMock
-        files = {name: b"old script" for name in
-                 ("connect.sh", "clientmode.script", "start-hook.sh")}
-        ftp = MagicMock()
-        ftp.__enter__.return_value = ftp
-        ftp.retrbinary.side_effect = lambda cmd, callback: callback(files[cmd.split(" ", 1)[1]])
-        ftp.storbinary.side_effect = lambda cmd, file: files.__setitem__(cmd.split(" ", 1)[1], file.read())
-        calls = []
-        with patch.object(install, "open_sumo", return_value=MagicMock()), \
-             patch.object(install, "verify"), \
-             patch.object(install.ftplib, "FTP", return_value=ftp), \
-             patch.object(install, "call", side_effect=lambda t, command: calls.append(command)):
-            install.upgrade("192.0.2.10")
-        self.assertEqual(files["connect.sh.previous"], b"old script")
-        self.assertEqual(files["connect.sh.new"], install.CONNECT.encode())
-        self.assertEqual(files["start-hook.sh.new"], install.STARTUP.encode())
-        moves = [c for c in calls if c.startswith("mv ")]
-        self.assertEqual(len(moves), 3)
-        self.assertTrue(moves[-1].endswith("/start-hook.sh"))
-        self.assertLess(max(i for i, c in enumerate(calls) if c.startswith("sh -n ")),
-                        min(i for i, c in enumerate(calls) if c.startswith("mv ")))
-        self.assertFalse(any(c.startswith(("rm -f " + install.CONF, "cat " + install.CONF)) for c in calls))
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            scripts=install.script_set()
+            for name in scripts:
+                (root/name).write_bytes(b"old script")
+            calls=[]
+            def fake_call(t, command):
+                calls.append(command)
+                command=command.replace(install.DIR, str(root))
+                if command.startswith("base64 -d "):
+                    parts=shlex.split(command)
+                    Path(parts[4]).write_bytes(base64.b64decode(Path(parts[2]).read_bytes()))
+                    Path(parts[2]).unlink()
+                    return ""
+                if command.startswith("md5sum "):
+                    f=Path(shlex.split(command)[1])
+                    return hashlib.md5(f.read_bytes()).hexdigest()+"  "+str(f)
+                if command=="sync": return ""
+                proc=subprocess.run(["sh","-c",command],capture_output=True,text=True,check=True)
+                return proc.stdout
+            with patch.object(install,"call",side_effect=fake_call):
+                install.stage_scripts(MagicMock())
+                self.assertEqual(install.installed_version(MagicMock()),install.WIFI_VERSION)
+            for name,body in scripts.items():
+                self.assertEqual((root/name).read_bytes(),body.encode())
+                self.assertEqual((root/(name+".previous")).read_bytes(),b"old script")
+            moves=[c for c in calls if c.startswith("mv ") and ".previous.new" not in c]
+            self.assertTrue(moves[-1].endswith("/start-hook.sh"))
+            self.assertLess(max(i for i,c in enumerate(calls) if c.startswith("sh -n ")),
+                            min(i for i,c in enumerate(calls) if c in moves))
+            self.assertFalse(any(install.CONF in c for c in calls))
+
+    def test_missing_enable_flag_reports_recovery_instead_of_generic_test_failure(self):
+        with patch.object(install,"verify"), patch.object(install,"exists",side_effect=[True,True,False]):
+            with self.assertRaisesRegex(RuntimeError,"WLAN-Aktivierung fehlt"):
+                install.preflight(None)
 
     def test_no_default_lan_address_or_ssid_required_for_confirmation(self):
         for action in ["confirm", "retry-auto"]:

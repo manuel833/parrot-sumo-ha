@@ -26,7 +26,7 @@
 | Camera | MQTT JPEG snapshots; optional MJPEG endpoint for compatible clients |
 | Telemetry | Battery, posture and connection status via MQTT discovery |
 | Reconnect | Automatic recovery after robot power-off with bounded retry intervals |
-| Wi-Fi maintenance | Opt-in update of the existing Wi-Fi scripts using the app’s configured IP |
+| Wi-Fi maintenance | Native update entity with verified versions, progress and opt-in script installation |
 | Privacy | No cloud service or Parrot account required |
 
 ## 1. Install the Home Assistant app
@@ -55,7 +55,7 @@ The robot must have an intact, suitable battery and a safe test area before enab
 
 ## 4. Add the controller dashboard
 
-The app installs the custom controller module automatically. Register `/local/parrot-sumo/controller.js?v=0.2.0` once as a dashboard JavaScript module, then add the controller from the card picker or use:
+The app installs the custom controller module automatically. Register `/local/parrot-sumo/controller.js?v=0.2.1` once as a dashboard JavaScript module, then add the controller from the card picker or use:
 
 ```yaml
 type: custom:parrot-sumo-controller

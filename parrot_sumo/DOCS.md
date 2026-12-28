@@ -39,7 +39,7 @@ Default entity IDs (Home Assistant may assign suffixes if IDs already exist):
 - `camera.parrot_sumo_camera`
 - `number.parrot_sumo_speed` (10–40%)
 - `text.parrot_sumo_joystick` (short-lived proportional drive commands; used by the controller)
-- `button.parrot_sumo_wifi_update`, `sensor.parrot_sumo_wifi_update_status` (opt-in maintenance)
+- `update.parrot_sumo_wifi_scripts`, `button.parrot_sumo_wifi_check`, `sensor.parrot_sumo_wifi_update_status` (opt-in maintenance); the old update button remains compatible.
 - `button.parrot_sumo_forward`, `backward`, `left`, `right`, `stop`
 - `button.parrot_sumo_posture_standing`, `posture_jumper`, `posture_kicker`
 - `button.parrot_sumo_jump_high`, `jump_long`
@@ -51,10 +51,10 @@ All abbreviated buttons use the same `button.parrot_sumo_` prefix. Unavailable b
 
 **Option A — built-in cards:** copy [dashboard.yaml](https://github.com/manuel833/parrot-sumo-ha/blob/main/parrot_sumo/dashboard.yaml) into a manual Lovelace card.
 
-**Option B — custom controller (app 0.2.0+):**
+**Option B — custom controller (app 0.2.1+):**
 
 1. Start the updated app. It automatically copies its dashboard module into the Home Assistant configuration folder at `www/parrot-sumo/controller.js`. It does not modify dashboards or internal storage.
-2. Register `/local/parrot-sumo/controller.js?v=0.2.0` as a JavaScript module in Settings → Dashboards → Resources (advanced mode may be necessary). If you registered an older version, update its existing URL instead of creating a duplicate. In YAML mode use your existing Lovelace resource configuration.
+2. Register `/local/parrot-sumo/controller.js?v=0.2.1` as a JavaScript module in Settings → Dashboards → Resources (advanced mode may be necessary). If you registered an older version, update its existing URL instead of creating a duplicate. In YAML mode use your existing Lovelace resource configuration.
 3. Edit a dashboard → Add card → **Parrot Sumo Controller** and select the Sumo connection entity. Or use a manual card:
 
 ```yaml
@@ -71,8 +71,8 @@ If the resource copy fails, download [controller.js](controller.js) manually to 
 For an **existing, enabled Wi-Fi conversion** only (not the initial setup or a full firmware flash):
 
 1. In app configuration enable `enable_maintenance`, then restart the app.
-2. With the robot stationary, reachable and reliably powered, open the controller's **Maintenance** section and confirm **WLAN-Startskript aktualisieren** (or press the matching device button yourself).
-3. Wait for the update status to report success; check the app logs if it fails. Movement is blocked during the update. The fixed, bundled installer uses the configured `sumo_ip`, verifies the existing installation, backs up and stages scripts via Telnet/FTP, and leaves the saved Wi-Fi credentials untouched.
+2. With the robot stationary, reachable and reliably powered, use the visible **Sumo WLAN-Update** panel. Press **Prüfen** to compare the actual installed script checksums. If an update is available, press **Update installieren** (or use the native Home Assistant update entity).
+3. Wait for the update progress to finish and the verified version to appear. If it fails, the panel and app log show the error. A missing activation flag requires the AP-based retry procedure; it is never blindly re-enabled. Movement is blocked during the update. The fixed, bundled installer uses the configured `sumo_ip`, verifies the existing installation, backs up and stages small scripts through the existing Telnet session, without requiring FTP, and leaves the saved Wi-Fi credentials untouched.
 4. Only after success, manually restart the robot. Disable `enable_maintenance` again when finished. Do not disconnect power or restart the app during the update.
 
 Manual CLI upgrade and recovery instructions remain in the [Wi-Fi guide](../docs/WIFI_SETUP.md). This operation has been tested with mocked transports, not on physical hardware from the app yet.

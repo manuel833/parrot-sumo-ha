@@ -78,7 +78,7 @@ With a stationary robot, power cycle it once. Version 0.1.8 starts client mode s
 
 ### Upgrading an existing Wi-Fi conversion
 
-**Home Assistant app 0.2.0+:** For an already reachable Sumo with the existing enabled conversion, turn on `enable_maintenance` in the app, restart the app, then use the controller’s **Maintenance → WLAN-Startskript aktualisieren** action. It uses the configured Sumo IP and the same installer below. Keep the robot powered and stationary; wait for success before manually restarting it. See [app maintenance guide](../parrot_sumo/DOCS.md#update-the-sumos-wi-fi-scripts-from-home-assistant). The manual CLI below is an alternative and recovery path.
+**Home Assistant app 0.2.1+:** For an already reachable Sumo with the existing enabled conversion, turn on `enable_maintenance` in the app, restart the app, then use the controller’s visible **Sumo WLAN-Update → Prüfen → Update installieren** actions. It uses the configured Sumo IP and the same installer below. Keep the robot powered and stationary; wait for success before manually restarting it. See [app maintenance guide](../parrot_sumo/DOCS.md#update-the-sumos-wi-fi-scripts-from-home-assistant). The manual CLI below is an alternative and recovery path.
 
 With the robot currently reachable on its LAN address, update the local repository and run:
 
@@ -96,7 +96,7 @@ python3 tools/wifi/install.py upgrade 192.168.2.1
 
 Do not attempt the upgrade during a short temporary AP boot window: switching to LAN can interrupt script replacement. Wait for a stable AP fallback, or use the reachable LAN address instead. The direct AP command is only for an existing, activated conversion; for an unmodified robot use the initial installation procedure.
 
-If already in the `tools/wifi` directory, omit the `cd` command. The upgrade verifies and backs up the previous scripts as `.previous` files, stages and checks the new scripts, and leaves the saved SSID and PSK untouched. Power cycle only after the command completes successfully. The earlier 45-second AP window is replaced by three quick connection attempts and one automatic AP fallback boot.
+If already in the `tools/wifi` directory, omit the `cd` command. The upgrade verifies and backs up the previous scripts as `.previous` files, stages and checks the new scripts, and leaves the saved SSID and PSK untouched. Since 0.2.1 the small scripts are transferred as bounded base64 chunks over Telnet (no FTP for retry/upgrade), checked before and after installation, and reported with a verified version. Use `python3 tools/wifi/install.py status ROBOT_IP` for a read-only check. If the activation flag is missing, use the AP retry flow rather than upgrade. Power cycle only after the command completes successfully. The earlier 45-second AP window is replaced by three quick connection attempts and one automatic AP fallback boot.
 
 If the target network is unusable, let all three attempts fail and wait for the AP fallback. If software reboot hangs, manually power cycle; the persisted recovery marker tells the next boot to stay in AP mode once. If client mode gets a lease but the network isolates the robot, temporarily make the target SSID unavailable to provoke fallback. Do not rely on the old 45-second rescue window after the upgrade.
 

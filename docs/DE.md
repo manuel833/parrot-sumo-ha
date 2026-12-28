@@ -57,7 +57,7 @@ Bei nicht erreichbarem LAN den automatischen AP-Rückfall abwarten (bei älteren
 
 ## Bestehenden WLAN-Umbau beschleunigen
 
-Ab App-Version 0.2.0 geht das direkt in Home Assistant: In der App-Konfiguration `enable_maintenance: true` aktivieren und die App neu starten. Im Controller unter **Wartung** das WLAN-Startskript aktualisieren und das Ergebnis abwarten. Die App verwendet automatisch die konfigurierte Sumo-IP. Die Zugangsdaten bleiben unverändert, Fahrbefehle sind währenddessen gesperrt. Erst nach Erfolg bei stabiler Stromversorgung manuell neu starten. Danach die Wartungsfreigabe wieder deaktivieren.
+Ab App-Version 0.2.1 geht das direkt in Home Assistant: In der App-Konfiguration `enable_maintenance: true` aktivieren und die App neu starten. Im sichtbaren Bereich **Sumo WLAN-Update** zuerst **Prüfen** (echte Skript-Prüfsummen), dann **Update installieren**. Version, Fortschritt und Fehler werden angezeigt. Die App verwendet automatisch die konfigurierte Sumo-IP. Die Zugangsdaten bleiben unverändert, Fahrbefehle sind währenddessen gesperrt. Erst nach Erfolg bei stabiler Stromversorgung manuell neu starten. Danach die Wartungsfreigabe wieder deaktivieren.
 
 Alternativ über den Mac (bereits erreichbarer Sumo):
 
@@ -85,7 +85,7 @@ Bei einem Sumo ohne bestehende aktivierte WLAN-Konvertierung stattdessen die [Er
 
 Die App startet standardmäßig ohne Fahr-, Sprung- und Trickfreigabe. Erst mit sicherer Stromversorgung und freier Umgebung einzeln aktivieren.
 
-Die App kopiert den Controller ab 0.2.0 automatisch in den Home-Assistant-Konfigurationsordner. In **Einstellungen → Dashboards → Ressourcen** einmal die JavaScript-Modul-Ressource `/local/parrot-sumo/controller.js?v=0.2.0` hinzufügen (bei einer alten Ressource nur die URL aktualisieren). Danach im Dashboard den Parrot Sumo Controller wählen oder diese Karte anlegen:
+Die App kopiert den Controller ab 0.2.0 automatisch in den Home-Assistant-Konfigurationsordner. In **Einstellungen → Dashboards → Ressourcen** einmal die JavaScript-Modul-Ressource `/local/parrot-sumo/controller.js?v=0.2.1` hinzufügen (bei einer alten Ressource nur die URL aktualisieren). Danach im Dashboard den Parrot Sumo Controller wählen oder diese Karte anlegen:
 
 ```yaml
 type: custom:parrot-sumo-controller

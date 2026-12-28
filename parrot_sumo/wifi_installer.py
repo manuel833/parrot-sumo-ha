@@ -5,7 +5,7 @@
 Uses the upstream WPA supplicant and libraries, without copying them to /lib.
 Requires Python 3.9-3.12 and git (macOS/Linux). No complete firmware flash.
 """
-import argparse, ftplib, getpass, hashlib, io, re, secrets, shlex, subprocess, sys, time
+import argparse, base64, ftplib, getpass, hashlib, io, re, secrets, shlex, subprocess, sys, time
 from pathlib import Path
 from contextlib import nullcontext
 try:
@@ -22,6 +22,8 @@ CONF = "/data/sumo-peap.conf"
 LOG = "/data/sumo-peap.log"
 FLAG = "/data/sumo-peap-enabled"
 RECOVERY = "/data/sumo-peap-recovery"
+WIFI_VERSION = "0.2.1"
+LEGACY_HASHES = {"clientmode.script":"fb02d7678a0546125feed695e51346ec", "connect.sh":"228092469a81ae1a47f1276d9c4d00ee", "start-hook.sh":"9dec7a534abbe139c92a052180778087"}
 ACK = "/tmp/sumo-peap-confirmed"
 READY = "/data/sumo-peap-debug-ready"
 DEBUG = "/etc/debug.conf"
@@ -98,6 +100,7 @@ esac
 exit 0
 """
 CONNECT = r"""#!/bin/sh
+# Sumo Wi-Fi script set 0.2.1
 trap '' HUP
 D=/data/ftp/internal_000/sumo-peap
 MODE="$1"
@@ -308,19 +311,15 @@ def install(ssid):
 
 def retry():
     # Keep the already uploaded binaries and the existing Wi-Fi configuration.
+    update_step(5, "Verbindung zum Sumo-AP prüfen")
     with open_sumo(AP) as t:
         verify(t)
-        call(t, "test -x " + DIR + "/wpa_supplicant")
-        call(t, "test -f " + CONF)
-        call(t, "test ! -e " + FLAG)
+        call(t, "sync; echo 3 > /proc/sys/vm/drop_caches")
+        preflight(t, require_enabled=False)
+        if exists(t, FLAG):
+            raise RuntimeError("WLAN-Autostart bereits aktiviert. Statt retry bitte upgrade verwenden.")
         call(t, "rm -f " + ACK + " /tmp/sumo-peap-lease")
-        with ftplib.FTP(AP, timeout=30) as f:
-            f.login()
-            f.cwd("/internal_000/sumo-peap")
-            for name, body in (("connect.sh", CONNECT), ("clientmode.script", DHCP), ("start-hook.sh", STARTUP)):
-                f.storbinary("STOR " + name, io.BytesIO(body.encode()))
-        call(t, "chmod 700 " + DIR + "/connect.sh " + DIR + "/clientmode.script")
-        call(t, "sh -n " + DIR + "/connect.sh && sh -n " + DIR + "/clientmode.script && sh -n " + DIR + "/start-hook.sh")
+        stage_scripts(t, require_previous=False)
         call(t, "umask 077; : > " + LOG)
         stage_hook(t)
         call(t, "sh " + DIR + "/connect.sh test </dev/null >" + LOG + " 2>&1 &")
@@ -399,43 +398,123 @@ def retry_auto(host):
     raise RuntimeError("Keine Verbindung. Nach automatischem Neustart im Sumo-WLAN erneut log abrufen.")
 
 
-def upgrade(host):
-    """Update an already configured Sumo without touching its credentials."""
-    scripts = {"clientmode.script": DHCP, "connect.sh": CONNECT, "start-hook.sh": STARTUP}
+def update_step(percent, label):
+    print("SUMO_UPDATE_STEP=" + str(percent) + "|" + label, flush=True)
+
+def script_set():
+    return {"clientmode.script": DHCP, "connect.sh": CONNECT, "start-hook.sh": STARTUP}
+
+def remote_hash(t, path):
+    result = call(t, "md5sum " + shlex.quote(path))
+    match = re.search(r"^([a-fA-F0-9]{32})\s+.*$", result, re.M)
+    if not match:
+        raise RuntimeError("Hash-Prüfung fehlgeschlagen: " + path.rsplit("/", 1)[-1])
+    return match.group(1).lower()
+
+def exists(t, path, mode="-f"):
+    result = call(t, "if [ " + mode + " " + shlex.quote(path) + " ]; then echo SUMO_PRESENT; else echo SUMO_MISSING; fi")
+    return bool(re.search(r"^SUMO_PRESENT$", result, re.M))
+
+def installed_version(t):
+    old = {}
+    for name in script_set():
+        if not exists(t, DIR + "/" + name):
+            return "not installed"
+        old[name] = remote_hash(t, DIR + "/" + name)
+    expected = {name: hashlib.md5(body.encode()).hexdigest() for name, body in script_set().items()}
+    if old == expected:
+        return WIFI_VERSION
+    if old == LEGACY_HASHES:
+        return "0.1.8"
+    return "unverified"
+
+def preflight(t, require_enabled=True):
+    verify(t)
+    if not exists(t, CONF):
+        raise RuntimeError("WLAN-Konfiguration fehlt. Erstinstallation am Mac erforderlich.")
+    if not exists(t, DIR + "/wpa_supplicant", "-x"):
+        raise RuntimeError("WPA Supplicant fehlt oder ist nicht ausführbar. Erstinstallation erforderlich.")
+    if require_enabled and not exists(t, FLAG):
+        raise RuntimeError("WLAN-Aktivierung fehlt. Mit Sumo-AP verbinden und retry-auto mit der LAN-IP ausführen.")
+    if require_enabled:
+        call(t, "grep -Fq SUMO_PEAP_DEBUG_HOOK " + DEBUG)
+
+def stage_scripts(t, require_previous=True):
+    """Transfer small scripts over the existing Telnet shell, no FTP daemon.
+    Check hashes and syntax before replacing, preserve backups, verify live files."""
+    scripts = script_set()
+    for i, (name, body) in enumerate(scripts.items()):
+        path = DIR + "/" + name
+        update_step(20 + i * 15, "Übertrage " + name)
+        expected = hashlib.md5(body.encode()).hexdigest()
+        encoded = base64.b64encode(body.encode()).decode("ascii")
+        stage = path + ".new"
+        buf = path + ".b64"
+        call(t, "umask 077; : > " + buf)
+        for start in range(0, len(encoded), 384):
+            call(t, "echo " + shlex.quote(encoded[start:start+384]) + " >> " + buf)
+        call(t, "base64 -d " + buf + " > " + stage + " && rm -f " + buf)
+        if remote_hash(t, stage) != expected:
+            raise RuntimeError("Upload-Prüfsumme falsch: " + name)
+        call(t, "sh -n " + stage)
+        call(t, "chmod 700 " + stage)
+    update_step(65, "Sichere bisherige Startskripte")
+    for name in scripts:
+        path = DIR + "/" + name
+        if exists(t, path):
+            old_hash = remote_hash(t, path)
+            call(t, "cat " + path + " > " + path + ".previous.new")
+            if remote_hash(t, path + ".previous.new") != old_hash:
+                raise RuntimeError("Sicherung fehlgeschlagen: " + name)
+            call(t, "mv " + path + ".previous.new " + path + ".previous")
+        elif require_previous:
+            raise RuntimeError("Bisheriges Startskript fehlt: " + name)
+    update_step(80, "Aktiviere überprüfte Skripte")
+    for name in scripts:
+        path = DIR + "/" + name
+        call(t, "mv " + path + ".new " + path)
+    update_step(90, "Prüfe installierte Dateien")
+    for name, body in scripts.items():
+        if remote_hash(t, DIR + "/" + name) != hashlib.md5(body.encode()).hexdigest():
+            raise RuntimeError("Installationsprüfung fehlgeschlagen: " + name)
+    call(t, "sync")
+
+def status(host):
+    update_step(5, "Verbindung und vorhandene Installation prüfen")
     with open_sumo(host) as t:
         verify(t)
-        call(t, "test -f " + FLAG + " && test -f " + CONF + " && test -x " + DIR + "/wpa_supplicant")
-        call(t, "grep -Fq SUMO_PEAP_DEBUG_HOOK " + DEBUG)
-        # Reclaim memory so the few shell operations below can fork.
         call(t, "sync; echo 3 > /proc/sys/vm/drop_caches")
-        with ftplib.FTP(host, timeout=30) as f:
-            f.login()
-            f.cwd("/internal_000/sumo-peap")
-            for name, body in scripts.items():
-                previous=io.BytesIO()
-                f.retrbinary("RETR " + name, previous.write)
-                previous.seek(0)
-                f.storbinary("STOR " + name + ".previous", previous)
-                expected=body.encode("utf-8")
-                f.storbinary("STOR " + name + ".new", io.BytesIO(expected))
-                received=io.BytesIO()
-                f.retrbinary("RETR " + name + ".new", received.write)
-                if received.getvalue()!=expected:
-                    raise RuntimeError("Upload verification failed: " + name)
-            print("Previous scripts saved; all staged uploads verified.")
-        for name in scripts:
-            call(t, "sh -n " + DIR + "/" + name + ".new")
-            call(t, "chmod 700 " + DIR + "/" + name + ".new")
-        # Replace the startup hook last; the running WLAN processes are untouched.
-        for name in scripts:
-            call(t, "mv " + DIR + "/" + name + ".new " + DIR + "/" + name)
+        preflight(t)
+        ver = installed_version(t)
+        print("SUMO_UPDATE_VERSION=" + ver, flush=True)
+        print("Installierte WLAN-Skripte: " + ver, flush=True)
+
+def upgrade(host):
+    """Update an already configured Sumo without touching its credentials."""
+    update_step(5, "Verbindung und vorhandene Installation prüfen")
+    with open_sumo(host) as t:
+        # The factory robot has extremely little RAM — reclaim page cache first.
+        verify(t)
+        call(t, "sync; echo 3 > /proc/sys/vm/drop_caches")
+        preflight(t)
+        ver = installed_version(t)
+        print("SUMO_UPDATE_VERSION=" + ver, flush=True)
+        if ver == WIFI_VERSION:
+            update_step(100, "Bereits aktuell")
+            print("WLAN-Skripte bereits aktuell; keine Dateien geändert.")
+            return
+        stage_scripts(t)
         call(t, "rm -f " + RECOVERY + " && sync")
+        if installed_version(t) != WIFI_VERSION:
+            raise RuntimeError("Abschließende Versionsprüfung fehlgeschlagen.")
+        print("SUMO_UPDATE_VERSION=" + WIFI_VERSION, flush=True)
+        update_step(100, "Update verifiziert, manueller Neustart nötig")
     print("Fast Wi-Fi startup installed. Existing WLAN credentials are unchanged.")
     print("Power cycle only after this command succeeds; previous scripts remain as .previous files.")
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=["prepare", "install", "retry", "retry-auto", "confirm", "log", "rollback", "upgrade"])
+    p.add_argument("action", choices=["prepare", "install", "retry", "retry-auto", "confirm", "log", "rollback", "upgrade", "status"])
     p.add_argument("host", nargs="?", help="IP für confirm/log/rollback")
     p.add_argument("--ssid", help="Target 2.4 GHz WPA2-Personal SSID (prompted if omitted)")
     a = p.parse_args()
@@ -448,6 +527,7 @@ def main():
     elif a.action == "confirm":
         if not a.host: p.error("confirm requires the LAN IP from the router")
         confirm(a.host)
+    elif a.action == "status": status(a.host or AP)
     elif a.action == "upgrade":
         if not a.host: p.error("upgrade requires the currently reachable robot IP")
         upgrade(a.host)

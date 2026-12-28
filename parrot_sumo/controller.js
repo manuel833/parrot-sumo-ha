@@ -8,10 +8,10 @@
     ['trick_slalom','Slalom','sine-wave'],['trick_spin_posture','Dreh-Position','rotate-3d-variant'],['trick_spin_jump','Dreh-Sprung','rotate-orbit'],
     ['wifi_update','WLAN-Startskript aktualisieren','update']
   ];
-  const spec={online:'binary_sensor',battery:'sensor',posture:'sensor',speed:'number',camera:'camera',joystick:'text',wifi_update_status:'sensor',
+  const spec={online:'binary_sensor',battery:'sensor',posture:'sensor',speed:'number',camera:'camera',joystick:'text',wifi_update_status:'sensor',wifi_scripts:'update',wifi_check:'button',
     ...Object.fromEntries(actions.map(([id])=>[id,'button']))};
   const names={online:'Verbindung',battery:'Akku',posture:'Position',speed:'Geschwindigkeit',camera:'Kamera',joystick:'Joystick command',
-    wifi_update_status:'WLAN-Update Status',stop:'STOP',jump_high:'Hoch springen',jump_long:'Weit springen',posture_standing:'Aufrichten / Balance',
+    wifi_update_status:'WLAN-Update Status',wifi_scripts:'WLAN-Startskripte',wifi_check:'WLAN-Update prüfen',stop:'STOP',jump_high:'Hoch springen',jump_long:'Weit springen',posture_standing:'Aufrichten / Balance',
     posture_jumper:'Sprungposition',posture_kicker:'Kicker-Position',trick_spin:'Drehung',trick_tap:'Klopfen',trick_slow_shake:'Wackeln',
     trick_metronome:'Metronom',trick_ondulation:'Welle',trick_spiral:'Spirale',trick_slalom:'Slalom',trick_spin_posture:'Drehung & Position',
     trick_spin_jump:'Dreh-Sprung',wifi_update:'WLAN-Startskript aktualisieren'};
@@ -116,30 +116,30 @@
     _state(key){return this._hass?.states?.[this._ids[key]];}
     _available(key){const s=this._state(key);return !!s&&s.state!=='unavailable'&&(spec[key]==='button'||spec[key]==='text'||s.state!=='unknown');}
     _online(){return this._state('online')?.state==='on';}
-    _canDrive(){return this._online()&&this._available('joystick')&&this._state('wifi_update_status')?.state!=='running';}
+    _canDrive(){return this._online()&&this._available('joystick')&&!['running','checking'].includes(this._state('wifi_update_status')?.state);}
     _render(){
       const btn=([id,label,icon])=>`<button id="${id}" type="button" class="action"><ha-icon icon="mdi:${icon}"></ha-icon><span>${label}</span></button>`;
       const stick=(axis,label,icon)=>`<div class="stick-group"><div class="stick-caption">${label}</div><div class="stick ${axis}" data-axis="${axis}" role="slider" aria-label="${label}" aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0" tabindex="0"><ha-icon class="end first" icon="mdi:${axis==='speed'?'chevron-up':'chevron-left'}"></ha-icon><ha-icon class="end last" icon="mdi:${axis==='speed'?'chevron-down':'chevron-right'}"></ha-icon><div class="knob"><ha-icon icon="mdi:${icon}"></ha-icon></div></div></div>`;
       this.shadowRoot.innerHTML=`
       <style>
-      :host{display:block;color:var(--primary-text-color);font-family:inherit}
-      *{box-sizing:border-box}ha-card{overflow:hidden;padding:15px;container-type:inline-size}
+      :host{display:block;color:var(--primary-text-color);font-family:inherit;container-type:inline-size}:host([immersive]){container-type:normal}:host([immersive]) ha-card{overflow:visible}
+      *{box-sizing:border-box}ha-card{overflow:hidden;padding:14px}
       header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
       .brand{display:flex;align-items:center;gap:10px;min-width:0}.brand>ha-icon{color:var(--primary-color);--mdc-icon-size:28px}
       h2{margin:0;font-size:19px;line-height:1.2;font-weight:700;overflow:hidden;text-overflow:ellipsis}
       .status{font-size:12px;display:flex;align-items:center;gap:6px;white-space:nowrap}.dot{width:8px;height:8px;background:#a0a0a0;border-radius:50%}
       .status.on .dot{background:#39c982;box-shadow:0 0 0 3px #39c98224}.status .battery{margin-left:5px;font-weight:700}
-      .stage{position:relative;overflow:hidden;isolation:isolate;border-radius:15px;background:#111b24;aspect-ratio:16/10;min-height:240px;color:#fff;outline:none}
+      .stage{position:relative;overflow:hidden;isolation:isolate;border-radius:15px;background:#111b24;aspect-ratio:4/3;min-height:215px;color:#fff;outline:none}
       .stage:focus-visible{outline:2px solid var(--primary-color);outline-offset:3px}
       .stage img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;z-index:0}
       .stage img[hidden]{display:none}.stage:after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,#07101955 0%,transparent 35%,transparent 45%,#071019a6 100%);z-index:0}
       .empty{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:8px;padding:24px;text-align:center;color:#a6b1bb;font-size:12px}
       .empty[hidden]{display:none}.empty ha-icon{--mdc-icon-size:32px}
       .overlay-top{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:center;z-index:1}
-      .live,.posture{background:#101820c9;color:#fff;border:1px solid #ffffff27;padding:5px 8px;border-radius:8px;font-size:11px;font-weight:600;white-space:nowrap}
+      .top-actions{display:flex;align-items:center;gap:6px}.expand{display:grid;place-items:center;background:#101820c9;color:white;border:1px solid #ffffff27;border-radius:8px;width:40px;height:40px;padding:0}.expand ha-icon{--mdc-icon-size:20px}.live,.posture{background:#101820c9;color:#fff;border:1px solid #ffffff27;padding:5px 8px;border-radius:8px;font-size:11px;font-weight:600;white-space:nowrap}
       .live.on:before{content:'●';color:#ff625e;margin-right:6px}.joysticks{position:absolute;bottom:12px;left:12px;right:12px;display:flex;justify-content:space-between;align-items:flex-end;z-index:2}
       .stick-group{display:grid;justify-items:center;gap:6px}.stick-caption{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;text-shadow:0 1px 5px #000}
-      .stick{--size:clamp(82px,25cqw,136px);position:relative;width:var(--size);height:var(--size);border-radius:50%;border:1.5px solid #ffffff70;background:#10202db0;touch-action:none;user-select:none;-webkit-touch-callout:none;outline:none;cursor:grab}
+      .stick{--size:clamp(88px,29cqw,140px);position:relative;width:var(--size);height:var(--size);border-radius:50%;border:1.5px solid #ffffff70;background:#10202db0;touch-action:none;user-select:none;-webkit-touch-callout:none;outline:none;cursor:grab}
       .stick[aria-disabled=true]{opacity:.45;cursor:not-allowed}.stick:focus-visible{outline:2px solid white}.stick.active{border-color:#60dfc2;background:#133e42c9}
       .knob{position:absolute;left:50%;top:50%;width:45%;height:45%;border-radius:50%;background:#c9e8e4;color:#12333c;display:grid;place-items:center;transform:translate(-50%,-50%);pointer-events:none;box-shadow:0 4px 15px #0006}
       .knob ha-icon{--mdc-icon-size:20px}.end{position:absolute;color:#fff9;--mdc-icon-size:19px;pointer-events:none}
@@ -147,28 +147,41 @@
       .turn .first{left:3px;top:50%;transform:translateY(-50%)}.turn .last{right:3px;top:50%;transform:translateY(-50%)}
       button{font:inherit;cursor:pointer;border:1px solid var(--divider-color);border-radius:11px;background:var(--secondary-background-color);color:var(--primary-text-color);padding:10px;touch-action:manipulation}
       button:disabled{opacity:.42;cursor:not-allowed}button:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
-      .stop{align-self:flex-end;background:#ad2739;color:white;font-size:12px;font-weight:800;border:1px solid #ffffff4a;display:grid;place-items:center;gap:4px;padding:8px 10px}
+      .stop{align-self:flex-end;min-width:56px;min-height:54px;background:#ad2739;color:white;font-size:12px;font-weight:800;border:1px solid #ffffff4a;display:grid;place-items:center;gap:4px;padding:8px 10px}
       .stop ha-icon{--mdc-icon-size:24px}
       .speed-control{display:flex;align-items:center;gap:10px;margin:12px 0}.speed-control label{font-size:12px;font-weight:600;white-space:nowrap}.speed-control input{flex:1;min-width:30px;accent-color:var(--primary-color)}.speed-value{font-size:14px;font-weight:700;min-width:40px;text-align:right}
       .primary-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.action{display:flex;align-items:center;justify-content:center;gap:6px;min-height:44px;font-size:12px;font-weight:600}
       .action ha-icon{--mdc-icon-size:21px;color:var(--primary-color);flex-shrink:0}.section-title{font-size:13px;font-weight:650;margin:13px 0 7px}
       .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}.grid .action{flex-direction:column;min-height:58px;padding:7px 3px;font-size:11px;line-height:1.2;overflow-wrap:anywhere}
-      details{border-top:1px solid var(--divider-color);margin-top:14px;padding-top:10px;font-size:12px}summary{cursor:pointer;font-weight:600}.maintenance-body{display:grid;gap:7px;margin-top:8px}.maintenance-state,.hint{color:var(--secondary-text-color);font-size:11px;line-height:1.4;margin:0}
+      details{border-top:1px solid var(--divider-color);margin-top:12px;padding-top:10px;font-size:13px}summary{cursor:pointer;font-weight:650;min-height:36px;display:flex;align-items:center;gap:7px}summary:before{content:'›';font-size:22px;line-height:1}details[open] summary:before{transform:rotate(90deg)}
+      .maintenance-panel{border:1px solid var(--divider-color);border-radius:13px;margin-top:12px;padding:12px;display:grid;gap:9px}
+      .maintenance-title{display:flex;align-items:center;justify-content:space-between;font-size:14px;font-weight:700;gap:8px}.maintenance-title ha-icon{color:var(--primary-color);--mdc-icon-size:20px}
+      .versions{display:grid;grid-template-columns:1fr 1fr;gap:8px}.version-box{padding:9px;background:var(--secondary-background-color);border-radius:9px;min-width:0}.version-box small{display:block;color:var(--secondary-text-color);font-size:10px}.version-box strong{font-size:14px;overflow-wrap:anywhere;display:block;margin-top:3px}
+      .maintenance-actions{display:grid;grid-template-columns:1fr 1.4fr;gap:7px}.maintenance-actions button{min-height:44px}.maintenance-actions #wifi_update{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:transparent}.maintenance-actions #wifi_update ha-icon{color:inherit}
+      .maintenance-state,.hint{color:var(--secondary-text-color);font-size:12px;line-height:1.4;margin:0}.maintenance-state[data-status=failed]{color:var(--error-color,#c63040)}.maintenance-state[data-status=success],.maintenance-state[data-status=current]{color:var(--success-color,#32af79)}
+      .progress{height:7px;border-radius:10px;background:var(--secondary-background-color);overflow:hidden}.progress[hidden]{display:none}.progress>i{display:block;height:100%;width:0;background:var(--primary-color);transition:width .2s}
+      .stage:fullscreen,.stage.immersive{margin:0;border-radius:0;width:100%;height:100%;max-height:none;aspect-ratio:auto;background:#111b24}.stage.immersive{position:fixed;inset:0;z-index:99999}.stage:fullscreen .joysticks,.stage.immersive .joysticks{bottom:max(18px,env(safe-area-inset-bottom));left:max(18px,env(safe-area-inset-left));right:max(18px,env(safe-area-inset-right))}.stage:fullscreen .stick,.stage.immersive .stick{--size:clamp(100px,23vmin,170px)}.stage:fullscreen .overlay-top,.stage.immersive .overlay-top{top:max(12px,env(safe-area-inset-top))}
+
       .error{color:var(--error-color,#c63040);font-size:12px;margin:5px 0}.error:empty{display:none}
-      @container(max-width:350px){ha-card{padding:10px}.stage{aspect-ratio:4/3;min-height:216px}.joysticks{left:8px;right:8px;bottom:8px}.stick{--size:78px}.stop{font-size:10px;padding:6px}.status{gap:4px}h2{font-size:16px}}
+      @container(max-width:480px){ha-card{padding:10px}.stage{aspect-ratio:4/3;min-height:230px}.joysticks{left:8px;right:8px;bottom:10px}.stick{--size:clamp(86px,28cqw,124px)}.stop{font-size:11px;padding:6px;min-width:50px;min-height:50px}.status{gap:4px}h2{font-size:16px}.section-title{margin:10px 0 6px}.action{font-size:12px;min-height:48px}.grid .action{min-height:48px}.maintenance-panel{padding:10px}.maintenance-actions{grid-template-columns:1fr 1.5fr}.speed-control{margin:8px 0}.speed-control input{height:32px}}
+      @container(max-width:320px){.stick{--size:78px}.stage{min-height:210px}.stick-caption{font-size:9px}.stop{min-width:46px;min-height:46px}.brand{gap:4px}.brand>ha-icon{--mdc-icon-size:22px}.status{font-size:11px}}
+
       </style>
       <ha-card>
         <header><div class="brand"><ha-icon icon="mdi:gamepad-variant-outline"></ha-icon><h2 id="title"></h2></div><div class="status" id="status"><i class="dot"></i><span id="connection">Offline</span><ha-icon icon="mdi:battery"></ha-icon><span class="battery" id="battery">–</span></div></header>
         <section class="stage" id="stage" tabindex="0" aria-label="Kamera und Fahrsteuerung. Pfeiltasten oder WASD.">
           <img id="image" alt="Sumo Kamerabild" hidden><div class="empty" id="empty"><ha-icon icon="mdi:video-off-outline"></ha-icon><span>Kamera nicht verfügbar</span></div>
-          <div class="overlay-top"><span id="live" class="live">KAMERA</span><span id="posture" class="posture">Position –</span></div>
+          <div class="overlay-top"><span id="live" class="live">KAMERA</span><span class="top-actions"><span id="posture" class="posture">Position –</span><button class="expand" id="expand" aria-label="Vollbild" title="Vollbild"><ha-icon icon="mdi:fullscreen"></ha-icon></button></span></div>
           <div class="joysticks">${stick('speed','Fahren','arrow-up-down')}<button id="stop" class="stop" type="button"><ha-icon icon="mdi:stop-circle-outline"></ha-icon>STOP</button>${stick('turn','Lenken','arrow-left-right')}</div>
         </section>
         <div class="speed-control"><label for="speed">Tempo</label><input id="speed" type="range" min="10" max="40" step="5" value="20"><span class="speed-value" id="speedLabel">–</span></div>
         <div class="primary-actions">${actions.slice(1,3).map(btn).join('')}</div>
         <div class="section-title">Positionen</div><div class="grid">${actions.slice(3,6).map(btn).join('')}</div>
-        <div class="section-title">Tricks</div><div class="grid">${actions.slice(6,-1).map(btn).join('')}</div>
-        <details><summary>Wartung</summary><div class="maintenance-body">${btn(actions.at(-1))}<p class="maintenance-state" id="maintenanceStatus">–</p><p class="hint">Nur bei stabiler Stromversorgung. Bestehende WLAN-Daten bleiben erhalten; nach erfolgreichem Update manuell neu starten.</p></div></details>
+        <details><summary>Tricks</summary><div class="grid">${actions.slice(6,-1).map(btn).join('')}</div></details>
+        <section class="maintenance-panel"><div class="maintenance-title"><span>Sumo WLAN-Update</span><ha-icon icon="mdi:update"></ha-icon></div>
+        <div class="versions"><div class="version-box"><small>Installiert</small><strong id="installed">Nicht geprüft</strong></div><div class="version-box"><small>Verfügbar</small><strong id="latest">–</strong></div></div>
+        <p class="maintenance-state" id="maintenanceStatus" role="status">–</p><div class="progress" id="progress" hidden><i></i></div>
+        <div class="maintenance-actions"><button class="action" id="wifi_check"><ha-icon icon="mdi:magnify"></ha-icon>Prüfen</button><button class="action" id="wifi_update"><ha-icon icon="mdi:download"></ha-icon><span>Update installieren</span></button></div><p class="hint">WLAN-Startskripte, keine komplette Firmware. Zugangsdaten bleiben erhalten.</p></section>
         <p id="error" class="error" role="status"></p><p class="hint">Joysticks halten · Loslassen stoppt · Pfeiltasten / WASD bei fokussierter Kamera</p>
       </ha-card>`;
       this._el=id=>this.shadowRoot.getElementById(id);this._el('title').textContent=this.config.title;
@@ -185,16 +198,27 @@
         stick.addEventListener('contextmenu',e=>e.preventDefault());
       }
       this._el('stage').addEventListener('keydown',e=>{
-        if(e.key==='Escape'||(e.key===' '&&e.target===this._el('stage'))){e.preventDefault();this._release(true);return;}
+        if(e.key==='Escape'||(e.key===' '&&e.target===this._el('stage'))){e.preventDefault();this._release(true);if(e.key==='Escape'&&this.hasAttribute('immersive')){this._el('stage').classList.remove('immersive');this.removeAttribute('immersive');}return;}
         const key=keyOf(e);if(!keys[key]||!this._canDrive()||this._pointers.size)return;
         e.preventDefault();this._keys.add(key);this._keyboardAxes();
       });
       this._el('stage').addEventListener('focusout',e=>{if(!this._el('stage').contains(e.relatedTarget)&&this._keys.size)this._release();});
       this._el('stop').addEventListener('click',()=>this._release(true));
+      this._el('expand').addEventListener('click',async()=>{
+        this._release();const stage=this._el('stage');
+        if(document.fullscreenElement){await document.exitFullscreen().catch(()=>{});return;}
+        if(stage.classList.contains('immersive')){stage.classList.remove('immersive');this.removeAttribute('immersive');return;}
+        if(stage.requestFullscreen){try{await stage.requestFullscreen();return;}catch{}}
+        this.setAttribute('immersive','');stage.classList.add('immersive');
+      });
+      this._el('wifi_check').addEventListener('click',()=>{if(!this._driving&&!this._pending)this._press('wifi_check').catch(e=>this._error(e));});
       for(const [id,label] of actions.slice(1))this._el(id).addEventListener('click',async()=>{
-        if(this._driving||this._pending||!this._available(id))return;
+        if(this._driving||this._pending||!(id==='wifi_update'?(this._available('wifi_scripts')||this._available(id)):this._available(id)))return;
         const message=id==='wifi_update'?'WLAN-Startskript aktualisieren? Sumo steht still, Stromversorgung ist stabil. Kein automatischer Neustart.':label+' auslösen? Nur bei freier Umgebung und intaktem Akku.';
-        if(!window.confirm(message))return;try{await this._press(id);}catch(e){this._error(e);}
+        if(!window.confirm(message))return;try{
+          if(id==='wifi_update'&&this._available('wifi_scripts'))await this._hass.callService('update','install',{entity_id:this._ids.wifi_scripts});
+          else await this._press(id);
+        }catch(e){this._error(e);}
       });
       this._el('speed').addEventListener('input',e=>{this._el('speedLabel').textContent=e.target.value+' %';});
       this._el('speed').addEventListener('change',e=>{if(this._available('speed'))this._hass.callService('number','set_value',{entity_id:this._ids.speed,value:Number(e.target.value)}).catch(e=>this._error(e));});
@@ -277,8 +301,20 @@
       for(const stick of this.shadowRoot.querySelectorAll('.stick'))stick.setAttribute('aria-disabled',String(!canDrive));
       if(!canDrive&&this._driving)this._release();
       for(const [id] of actions)this._el(id).disabled=!online||!this._available(id);
-      const maintenance=this._state('wifi_update_status')?.state;
-      this._el('maintenanceStatus').textContent=({idle:this._available('wifi_update')?'Bereit für manuelles WLAN-Update.':'App-Option enable_maintenance aktivieren, um ein Update zu erlauben.',running:'Update läuft – nicht ausschalten.',success:'Update erfolgreich. Sumo jetzt bei stabiler Versorgung neu starten.',failed:'Update fehlgeschlagen. App-Protokoll prüfen, nicht ungeprüft neu starten.'})[maintenance]||'Wartungsfunktion benötigt App v0.2.0 oder neuer.';
+      const maintenance=this._state('wifi_update_status')?.state,detail=this._state('wifi_update_status')?.attributes||{},native=this._state('wifi_scripts')?.attributes||{};
+      const busy=['running','checking'].includes(maintenance);
+      const installed=detail.installed_version||native.installed_version;
+      this._el('installed').textContent=installed&&installed!=='unverified'?installed==='not installed'?'Nicht installiert':installed:'Nicht geprüft';
+      this._el('latest').textContent=detail.latest_version||native.latest_version||'–';
+      const status=this._el('maintenanceStatus');status.dataset.status=maintenance||'idle';
+      const enabled=detail.enabled!==false&&(this._available('wifi_update')||this._available('wifi_scripts')||this._available('wifi_check')||busy);
+      status.textContent=maintenance==='failed'?'Fehler: '+(detail.message||'App-Protokoll prüfen.'):maintenance==='success'?(detail.message||'Erfolgreich. Manuell neu starten.'):busy?(detail.message||'Update läuft…')+' ('+(detail.progress||0)+' %)':
+        !online?'Sumo ist offline – verbinden, um das WLAN-Update zu prüfen.':!enabled?'In der App enable_maintenance aktivieren und App neu starten.':
+        maintenance==='current'?'Aktuelle Version installiert.':maintenance==='available'?'Ein Update ist verfügbar.':detail.message||'Bereit zum Prüfen oder Installieren.';
+      const bar=this._el('progress');bar.hidden=!busy;bar.querySelector('i').style.width=Math.max(0,Math.min(100,Number(detail.progress)||0))+'%';
+      this._el('wifi_check').disabled=!online||busy||!this._available('wifi_check');
+      this._el('wifi_update').disabled=!online||busy||maintenance==='current'||maintenance==='success'||!(this._available('wifi_scripts')||this._available('wifi_update'));
+      this._el('wifi_update').querySelector('span').textContent=maintenance==='running'?'Installiere…':maintenance==='current'?'Aktuell':maintenance==='success'?'Installiert':'Update installieren';
       if(!this._available('camera'))this._hideCamera();else if(!this._el('image').getAttribute('src'))this._refreshCamera();
       if(online&&!this._ids.joystick)this._error('Joystick-Entität fehlt. App ab Version 0.2.0 aktualisieren.');
     }

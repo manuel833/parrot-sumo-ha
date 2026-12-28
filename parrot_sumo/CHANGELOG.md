@@ -1,3 +1,10 @@
+## 0.2.1
+- Mobile-first controller layout, larger touch controls, expanded camera/fullscreen mode and collapsible tricks.
+- Visible WLAN maintenance panel with actual installed/available script versions, check action, progress and meaningful error messages.
+- Native MQTT update entity and opt-in installation, verified through on-device script checksums.
+- Replace FTP transfers of small scripts during retry/upgrade with bounded Telnet chunks, staged validation, backup and post-install verification. Initial binary setup still uses FTP.
+- Distinguish missing activation/configuration from connection errors; new read-only CLI status action.
+
 ## 0.2.0
 - New camera-overlay controller with dual proportional joysticks, keyboard control, STOP and device-based entity discovery from one selected entity.
 - App automatically installs the frontend resource into its own Home Assistant www subfolder; register it once as a dashboard module.
