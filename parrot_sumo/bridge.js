@@ -4,14 +4,18 @@ const http=require('node:http');
 const net=require('node:net');
 const mqtt=require('mqtt');
 const {Sumo}=require('./transport');
-const VERSION='0.1.4', ID='parrot_sumo', BASE='parrot_sumo';
+const VERSION='0.1.5', ID='parrot_sumo', BASE='parrot_sumo';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,camera_enabled:false,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
+const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,enable_tricks:false,camera_enabled:false,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
 if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
 if(!Number.isInteger(cfg.drive_ms)||cfg.drive_ms<100||cfg.drive_ms>700)throw Error('drive_ms: 100–700');
 if(!Number.isInteger(cfg.mjpeg_port)||cfg.mjpeg_port<0||cfg.mjpeg_port>65535)throw Error('mjepg_port ungültig');
 let mqttClient, exiting=false, online=false, speed=20, battery=null, posture=null, alert=null, lastFrame=0, lastPub=0, jpeg=null;
 const streams=new Set(), retained=new Map();
+const postures={posture_standing:[0,'Aufrichten / Balance','mdi:human-handsup'],posture_jumper:[1,'Sprungposition','mdi:arrow-up-bold-box'],posture_kicker:[2,'Kicker-Position','mdi:soccer']};
+const tricks={trick_spin:[1,'Drehung','mdi:rotate-right'],trick_tap:[2,'Klopfen','mdi:gesture-tap'],trick_slow_shake:[3,'Wackeln','mdi:vibrate'],trick_metronome:[4,'Metronom','mdi:metronome'],trick_ondulation:[5,'Welle','mdi:wave'],trick_spin_jump:[6,'Dreh-Sprung','mdi:rotate-orbit'],trick_spin_posture:[7,'Drehung & Position','mdi:rotate-3d-variant'],trick_spiral:[8,'Spirale','mdi:spiral'],trick_slalom:[9,'Slalom','mdi:sine-wave']};
+function tricksAllowed(){return online&&cfg.enable_drive&&cfg.enable_tricks&&battery!==null&&battery>=30&&alert!==1&&alert!==2;}
+function jumpsAllowed(){return tricksAllowed()&&cfg.enable_jump&&posture===1;}
 const robot=new Sumo(cfg.sumo_ip,{camera:cfg.camera_enabled});
 function pub(path,value,retain=true){
   if(!mqttClient?.connected)return;
@@ -24,6 +28,8 @@ function available(){
   pub('bridge','online');pub('robot',online?'online':'offline');
   pub('drive',online&&cfg.enable_drive?'online':'offline');
   pub('jump',online&&cfg.enable_drive&&cfg.enable_jump&&posture===1&&battery!==null&&battery>=30&&alert!==1&&alert!==2?'online':'offline');
+  pub('tricks',tricksAllowed()?'online':'offline');
+  pub('trick_jump',jumpsAllowed()?'online':'offline');
   pub('camera_status',online&&robot.camera&&Date.now()-lastFrame<5000?'online':'offline');
 }
 const dev={identifiers:[ID],name:'Parrot Sumo',manufacturer:'Parrot',model:'Jumping Sumo',sw_version:VERSION};
@@ -49,12 +55,15 @@ function discover(){
     ['jump_high','Hoch springen','mdi:arrow-up-bold-box',['bridge','jump']],
     ['jump_long','Weit springen','mdi:arrow-right-bold-box',['bridge','jump']]
   ])entity('button',id,name,{command_topic:BASE+'/cmd/'+id,payload_press:'PRESS',icon},paths);
+  for(const [id,[,name,icon]] of Object.entries({...postures,...tricks})){
+    entity('button',id,name,{command_topic:BASE+'/cmd/'+id,payload_press:'PRESS',icon},['bridge',id==='trick_spin_jump'?'trick_jump':'tricks']);
+  }
   pub('online',online?'ON':'OFF');pub('speed',speed);pub('battery',battery??'None');pub('posture',['Stehend','Jumper','Kicker','Blockiert'][posture]||'Unbekannt');available();
 }
 robot.on('fault',e=>console.error('UDP:',e.message));
 robot.on('battery',n=>{battery=n;pub('battery',n);available();});
 robot.on('posture',n=>{posture=n;pub('posture',['Stehend','Jumper','Kicker','Blockiert'][n]||'Unbekannt');available();});
-robot.on('alert',n=>{if(alert!==n)console.log('Sumo Warnstatus:',n);alert=n;if(n===1||n===2)robot.stop();available();});
+robot.on('alert',n=>{if(alert!==n)console.log('Sumo Warnstatus:',n);alert=n;if(n===1||n===2)robot.cancel();available();});
 robot.on('videoState',state=>console.log('Kamera ARSDK Status:',state));
 robot.on('jpeg',frame=>{
   if(!lastFrame)console.log('Erstes JPEG empfangen:',frame.length,'Bytes');
@@ -82,6 +91,12 @@ function command(topic,buf,packet){
   if(Object.hasOwn(directions,key)){
     if(robot.deadline<Date.now()||robot.speed!==directions[key][0]||robot.turn!==directions[key][1])console.log('Fahrbefehl:',key,speed+'%',cfg.drive_ms+'ms');
     robot.drive(...directions[key],cfg.drive_ms);
+  }
+  else if(Object.hasOwn(postures,key)&&tricksAllowed()){
+    if(robot.posture(postures[key][0]))console.log('Position:',key);
+  }
+  else if(Object.hasOwn(tricks,key)&&tricksAllowed()&&(key!=='trick_spin_jump'||jumpsAllowed())){
+    if(robot.animation(tricks[key][0]))console.log('Trick:',key);
   }
   else if(cfg.enable_jump&&posture===1&&battery!==null&&battery>=30&&(key==='jump_high'||key==='jump_long')){
     robot.jump(key==='jump_high');
@@ -153,7 +168,7 @@ async function main(){
 async function shutdown(){
   if(exiting)return;exiting=true;
   robot.cancel();await sleep(150);robot.close();online=false;
-  pub('online','OFF');pub('robot','offline');pub('bridge','offline');
+  pub('online','OFF');pub('robot','offline');pub('tricks','offline');pub('trick_jump','offline');pub('bridge','offline');
   if(mqttClient){mqttClient.end(false,{},()=>process.exit(0));setTimeout(()=>process.exit(0),1000).unref();}
   else process.exit(0);
 }

@@ -1,6 +1,8 @@
 /* Parrot Sumo controller card — uses existing HA MQTT entities only. */
 (() => {
   const dirs=['forward','left','right','backward'];
+  const tricks=[['posture_standing','Balance','human-handsup'],['posture_jumper','Jumper','arrow-up-bold-box'],['posture_kicker','Kicker','soccer'],['trick_spin','Drehung','rotate-right'],['trick_tap','Klopfen','gesture-tap'],['trick_slow_shake','Wackeln','vibrate'],['trick_metronome','Metronom','metronome'],['trick_ondulation','Welle','wave'],['trick_spiral','Spirale','spiral'],['trick_slalom','Slalom','sine-wave'],['trick_spin_posture','Dreh-Position','rotate-3d-variant'],['trick_spin_jump','Dreh-Sprung','rotate-orbit']];
+  const actions=['stop','jump_high','jump_long',...tricks.map(t=>t[0])];
   const labels={forward:'Vorwärts',left:'Links',right:'Rechts',backward:'Rückwärts'};
   const keys={ArrowUp:'forward',ArrowLeft:'left',ArrowRight:'right',ArrowDown:'backward',w:'forward',a:'left',d:'right',s:'backward'};
   class ParrotSumoController extends HTMLElement {
@@ -15,11 +17,11 @@
     setConfig(config){
       this._release();
       this.config={title:'Parrot Sumo',camera:'camera.parrot_sumo_camera',battery:'sensor.parrot_sumo_battery',online:'binary_sensor.parrot_sumo_online',speed:'number.parrot_sumo_speed',posture:'sensor.parrot_sumo_posture',
-        buttons:Object.fromEntries([...dirs,'stop','jump_high','jump_long'].map(x=>[x,'button.parrot_sumo_'+x])),...config};
-      this.config.buttons={...Object.fromEntries([...dirs,'stop','jump_high','jump_long'].map(x=>[x,'button.parrot_sumo_'+x])),...(config.buttons||{})};
+        buttons:Object.fromEntries([...dirs,...actions].map(x=>[x,'button.parrot_sumo_'+x])),...config};
+      this.config.buttons={...Object.fromEntries([...dirs,...actions].map(x=>[x,'button.parrot_sumo_'+x])),...(config.buttons||{})};
       this._render();this._update();
     }
-    getCardSize(){return 8;}
+    getCardSize(){return 12;}
     connectedCallback(){
       window.addEventListener('blur',this._blur);
       window.addEventListener('keyup',this._keyUp);
@@ -38,6 +40,7 @@
     _online(){return this._state(this.config?.online)?.state==='on';}
     _render(){
       const dir=(id,icon)=>`<button class="direction ${id}" data-dir="${id}" aria-label="${labels[id]}"><ha-icon icon="mdi:${icon}"></ha-icon><small>${labels[id]}</small></button>`;
+      const trick=([id,label,icon])=>`<button id="${id}" type="button"><ha-icon icon="mdi:${icon}"></ha-icon><span>${label}</span></button>`;
       this.shadowRoot.innerHTML=`
         <style>
           :host{display:block;color:var(--primary-text-color);font-family:inherit}
@@ -70,6 +73,10 @@
           .forward{grid-area:forward}.left{grid-area:left}.right{grid-area:right}.backward{grid-area:backward}
           .stop{grid-area:stop;background:#be2839;border-color:#be2839;color:white;font-size:12px;font-weight:800;display:grid;place-content:center;justify-items:center;gap:4px;min-height:76px}.stop ha-icon{--mdc-icon-size:28px}.stop:active{background:#96202e}
           .jump{display:grid;grid-template-columns:1fr 1fr;gap:8px}.jump button{min-height:43px;display:flex;justify-content:center;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:7px}.jump ha-icon{--mdc-icon-size:19px;color:var(--primary-color)}
+          .trick-section{border-top:1px solid var(--divider-color);padding-top:15px;margin-top:16px}
+          .trick-section h3{margin:0 0 9px;font-size:15px}.trick-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+          .trick-grid button{min-height:54px;padding:8px 4px;display:grid;place-items:center;gap:4px;font-size:11px;font-weight:600;line-height:1.2}
+          .trick-grid ha-icon{--mdc-icon-size:24px;color:var(--primary-color)}
           .help{margin:0;color:var(--secondary-text-color);text-align:center;font-size:11px;line-height:1.5}.error{color:var(--error-color,#c63040);min-height:0;font-size:12px;text-align:center}.error:empty{display:none}
           @media(max-width:350px){ha-card{padding:10px}.direction,.stop{min-height:64px}.header h2{font-size:17px}.jump button{font-size:11px}}
         </style>
@@ -86,6 +93,8 @@
               <p class="help">Gedrückt halten zum Fahren · Loslassen zum Stoppen<br>Am PC: Steuerkreuz fokussieren, Pfeiltasten / WASD</p><div class="error" id="error" role="status"></div>
             </section>
           </div>
+          <div class="trick-section"><h3>Positionen</h3><div class="trick-grid">${tricks.slice(0,3).map(trick).join('')}</div></div>
+          <div class="trick-section"><h3>Tricks</h3><div class="trick-grid">${tricks.slice(3).map(trick).join('')}</div></div>
         </ha-card>`;
       this._el=id=>this.shadowRoot.getElementById(id);
       this._el('title').textContent=this.config.title;
@@ -100,6 +109,11 @@
       this._el('pad').addEventListener('focusout',e=>{if(!this._el('pad').contains(e.relatedTarget))this._release();});
       this._el('stop').addEventListener('click',()=>this._release(true));
       for(const id of ['jump_high','jump_long'])this._el(id).addEventListener('click',()=>{if(this._active||this._pending)return;if(window.confirm('Sprung wirklich auslösen? Nur bei freier Umgebung und intaktem Akku.'))this._press(id).catch(e=>this._error(e));});
+      for(const [id,label] of tricks)this._el(id).addEventListener('click',()=>{
+        if(this._active||this._pending||!this._available(this.config.buttons[id]))return;
+        if(!window.confirm(label+' auslösen? Nur bei freier Umgebung und intaktem Akku.'))return;
+        this._press(id).catch(e=>this._error(e));
+      });
       this._el('speed').addEventListener('input',e=>{this._el('speedLabel').textContent=e.target.value+' %';});
       this._el('speed').addEventListener('change',e=>{if(this._available(this.config.speed))this._hass.callService('number','set_value',{entity_id:this.config.speed,value:Number(e.target.value)}).catch(e=>this._error(e));});
       this._el('image').addEventListener('load',()=>{if(!this._available(this.config.camera))return;this._el('image').hidden=false;this._el('placeholder').hidden=true;});
@@ -117,7 +131,7 @@
       if(this._available(this.config.speed)&&this.shadowRoot.activeElement!==speed){speed.value=this._state(this.config.speed).state;this._el('speedLabel').textContent=speed.value+' %';}
       else if(!this._available(this.config.speed))this._el('speedLabel').textContent='–';
       for(const b of this.shadowRoot.querySelectorAll('[data-dir]')){b.disabled=!online||!this._available(this.config.buttons[b.dataset.dir]);b.classList.toggle('active',this._active===b.dataset.dir);}
-      for(const id of ['jump_high','jump_long','stop'])this._el(id).disabled=!online||!this._available(this.config.buttons[id]);
+      for(const id of actions)this._el(id).disabled=!online||!this._available(this.config.buttons[id]);
       if(this._active&&(!online||!this._available(this.config.buttons[this._active])))this._release();
       if(!this._available(this.config.camera)){this._el('image').hidden=true;this._el('placeholder').hidden=false;}
       else if(!this._el('image').getAttribute('src'))this._refreshCamera();
@@ -156,5 +170,5 @@
   }
   if(!customElements.get('parrot-sumo-controller'))customElements.define('parrot-sumo-controller',ParrotSumoController);
   window.customCards=window.customCards||[];
-  if(!window.customCards.some(x=>x.type==='parrot-sumo-controller'))window.customCards.push({type:'parrot-sumo-controller',name:'Parrot Sumo Controller',description:'Fernsteuerung mit Kamera, Steuerkreuz und Stopp'});
+  if(!window.customCards.some(x=>x.type==='parrot-sumo-controller'))window.customCards.push({type:'parrot-sumo-controller',name:'Parrot Sumo Controller',description:'Fernsteuerung mit Kamera, Steuerkreuz, Positionen und Tricks'});
 })();

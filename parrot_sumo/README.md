@@ -1,6 +1,6 @@
 # Parrot Jumping Sumo für Home Assistant OS
 
-Version 0.1.4 – lokale Home-Assistant-App für den originalen Jumping Sumo.
+Version 0.1.5 – lokale Home-Assistant-App für den originalen Jumping Sumo.
 Die App läuft in HA OS, nicht auf dem Roboter. Kein erneutes Flashen nötig.
 Standard-IP 192.168.2.1. Bei Heimnetz-Umbau die tatsächliche IP eintragen.
 Bei einem Heimnetz-Umbau am Router möglichst eine DHCP-Reservierung einrichten.
@@ -54,6 +54,19 @@ Die Datei dashboard.yaml ist eine einzelne manuelle Lovelace-Karte:
 Dashboard bearbeiten → Karte hinzufügen → Manuell → kompletten Inhalt
 einfügen. Falls HA die IDs wegen vorhandener gleichnamiger Entitäten ändert,
 die IDs im YAML anpassen.
+
+## Positionen und Tricks (0.1.5)
+
+Mit intaktem Akku, freier Umgebung und direkter Sicht auf den Roboter
+`enable_tricks: true` aktivieren. Neue MQTT-Buttons: posture_standing,
+posture_jumper, posture_kicker sowie trick_spin, trick_tap, trick_slow_shake,
+trick_metronome, trick_ondulation, trick_spin_jump, trick_spin_posture,
+trick_spiral und trick_slalom (jeweils button.parrot_sumo_...). Die
+Tricks verwenden die Firmware-eigenen Animationen, keine künstlichen
+Fahrsequenzen. Dreh-Sprung braucht zusätzlich `enable_jump: true`
+und die Jumper-Position. STOP bricht die Animation ab; ein Fahrbefehl
+unterbricht einen Trick. Bei Verbindungsverlust ist ein Stopp nicht
+garantiert. Nicht mit provisorischer Stromversorgung ausprobieren.
 
 ## Erweiterte Fernsteuerung
 

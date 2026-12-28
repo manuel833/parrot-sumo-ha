@@ -21,7 +21,7 @@ class Sumo extends EventEmitter {
     this.receivePort=options.receivePort||43210; this.camera=options.camera!==false;
     this.videoAckInterval=-1;this.c2dPort=54321; this.seq=new Uint8Array(256); this.connected=false;
     this.lastRx=0; this.video=null; this.speed=0; this.turn=0;
-    this.deadline=0; this.jumpActiveUntil=0; this.sources=new Set(); this.videoStats={packets:0,complete:0,invalid:0,acks:0};
+    this.deadline=0; this.jumpActiveUntil=0; this.trickUntil=0; this.trickKind=null; this.sources=new Set(); this.videoStats={packets:0,complete:0,invalid:0,acks:0};
   }
   packet(type,id,data) {
     const h=Buffer.alloc(7);
@@ -36,22 +36,43 @@ class Sumo extends EventEmitter {
     const h=Buffer.alloc(4); h[0]=project; h[1]=cls; h.writeUInt16LE(id,2);
     this.send(reliable?4:2,reliable?11:10,Buffer.concat([h,payload]));
   }
-  pcmd(speed,turn) {
-    const p=Buffer.alloc(3); p[0]=1; p.writeInt8(speed,1); p.writeInt8(turn,2);
+  pcmd(speed,turn,flag=1) {
+    const p=Buffer.alloc(3); p[0]=flag; p.writeInt8(speed,1); p.writeInt8(turn,2);
     this.command(3,0,0,p);
   }
   videoEnable(){this.command(3,18,0,Buffer.from([1]),true);}
   drive(speed,turn,ms) {
     if (!this.alive()) return false;
+    if(this.trickKind)this.cancel();
     this.speed=Math.max(-40,Math.min(40,Math.trunc(speed)));
     this.turn=Math.max(-40,Math.min(40,Math.trunc(turn)));
     this.deadline=Date.now()+Math.max(100,Math.min(700,ms));
     this.pcmd(this.speed,this.turn); return true;
   }
   stop() {this.speed=0;this.turn=0;this.deadline=0;this.pcmd(0,0);}
-  jump(high) {if(!this.alive())return;this.stop();this.jumpActiveUntil=Date.now()+20000;const b=Buffer.alloc(4);b.writeUInt32LE(high?1:0);this.command(3,2,3,b,true);}
+  jump(high) {if(!this.alive())return;if(this.trickKind)this.cancel();this.stop();this.jumpActiveUntil=Date.now()+20000;const b=Buffer.alloc(4);b.writeUInt32LE(high?1:0);this.command(3,2,3,b,true);}
+  posture(type){
+    if(!this.alive()||!Number.isInteger(type)||type<0||type>2)return false;
+    if(this.trickKind||Date.now()<this.jumpActiveUntil)this.cancel();
+    this.stop();this.trickKind='posture';this.trickUntil=Date.now()+4000;
+    this.pcmd(0,0,0);
+    const b=Buffer.alloc(4);b.writeUInt32LE(type);
+    this.command(3,0,1,b,true);return true;
+  }
+  animation(id){
+    if(!this.alive()||!Number.isInteger(id)||id<1||id>9)return false;
+    if(this.trickKind||Date.now()<this.jumpActiveUntil)this.cancel();
+    this.stop();this.trickKind='animation';this.trickUntil=Date.now()+15000;
+    if(id===6)this.jumpActiveUntil=Date.now()+20000;
+    this.pcmd(0,0,0);
+    const b=Buffer.alloc(4);b.writeUInt32LE(id);
+    this.command(3,2,4,b,true);return true;
+  }
   cancel(){
+    const animation=this.trickKind==='animation';
+    this.trickKind=null;this.trickUntil=0;
     this.stop();
+    if(animation)this.command(3,2,4,Buffer.alloc(4),true);
     // Ordinary release must only send neutral PCMD. The emergency jump
     // motor stop is not a driving brake and must not run after each pulse.
     if(Date.now()>=this.jumpActiveUntil)return;
@@ -62,7 +83,7 @@ class Sumo extends EventEmitter {
   }
   alive(){return this.connected && this.lastRx>0 && Date.now()-this.lastRx<3500;}
   async connect(){
-    this.close(); this.seq.fill(0);this.video=null;this.videoAckInterval=-1;this.lastRx=0;this.jumpActiveUntil=0;this.videoStats={packets:0,complete:0,invalid:0,acks:0};
+    this.close(); this.seq.fill(0);this.video=null;this.videoAckInterval=-1;this.lastRx=0;this.jumpActiveUntil=0;this.trickKind=null;this.trickUntil=0;this.videoStats={packets:0,complete:0,invalid:0,acks:0};
     this.udp=dgram.createSocket('udp4');
     const udp=this.udp;
     udp.on('error',err=>{this.emit('fault',err);this.close();});
@@ -99,8 +120,13 @@ class Sumo extends EventEmitter {
       this.stop();this.command(0,4,0);
       this.timer=setInterval(()=>{
         if(Date.now()>=this.deadline){this.speed=0;this.turn=0;}
-        if(!this.alive()){this.speed=0;this.turn=0;this.deadline=0;}
-        this.pcmd(this.speed,this.turn);
+        if(!this.alive()){
+          if(this.trickKind)this.cancel();
+          this.speed=0;this.turn=0;this.deadline=0;
+        }
+        if(this.trickKind&&Date.now()>=this.trickUntil)this.cancel();
+        if(this.trickKind)this.pcmd(0,0,0);
+        else this.pcmd(this.speed,this.turn);
       },25);
       return response;
     } catch(e){this.close();throw e;}
@@ -164,7 +190,7 @@ class Sumo extends EventEmitter {
     }
   }
   close(){
-    clearInterval(this.timer);this.stop();this.connected=false;this.lastRx=0;this.tcp?.destroy();this.tcp=null;
+    clearInterval(this.timer);this.cancel();this.connected=false;this.lastRx=0;this.tcp?.destroy();this.tcp=null;
     try{this.udp?.close();}catch{}this.udp=null;
   }
 }

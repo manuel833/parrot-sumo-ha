@@ -1,5 +1,5 @@
 name: Parrot Jumping Sumo
-version: "0.1.4"
+version: "0.1.5"
 slug: parrot_sumo
 description: Lokale MQTT-Bridge für Parrot Jumping Sumo (ARSDK 3)
 arch:
@@ -15,6 +15,7 @@ options:
   sumo_ip: "192.168.2.1"
   enable_drive: false
   enable_jump: false
+  enable_tricks: false
   camera_enabled: false
   mjpeg_port: 0
   drive_ms: 450
@@ -27,6 +28,7 @@ schema:
   sumo_ip: str
   enable_drive: bool
   enable_jump: bool
+  enable_tricks: bool
   camera_enabled: bool
   mjpeg_port: int(0,65535)
   drive_ms: int(100,700)

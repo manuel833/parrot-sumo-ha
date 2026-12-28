@@ -1,3 +1,9 @@
+## 0.1.5
+- Add native firmware posture commands (standing, jumper, kicker) and nine animation commands.
+- Expose MQTT buttons and add controller sections for positions and tricks.
+- Opt-in enable_tricks; spin jump additionally requires enabled jumping, jumper posture and battery guard.
+- Neutral PCMD during animations relinquishes manual input; STOP or manual driving cancels active animations, with timeout.
+
 ## 0.1.4
 - Honor the negotiated ARStream ACK interval: negative or missing means no video ACKs; JPEG assembly still works.
 - Start experimental video once after control telemetry is established; no repeated camera-enable commands.

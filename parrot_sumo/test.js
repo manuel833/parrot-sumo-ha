@@ -115,3 +115,23 @@ test('negative or missing ACK interval suppresses video ACKs but keeps JPEG and 
   s.receive(s.packet(3,125,Buffer.from([3,0,0,0,1,255,216,42,255,217])));
   assert.equal(photos.length,2);
 });
+
+test('native posture and trick command payloads, manual override and stop',()=>{
+  const s=new Sumo('127.0.0.1');s.connected=true;
+  const sent=[];s.send=(type,id,data)=>sent.push([type,id,Buffer.from(data)]);
+  assert.equal(s.posture(0),false);
+  s.lastRx=Date.now();
+  assert.equal(s.posture(3),false);
+  assert.equal(s.posture(2),true);
+  assert.deepEqual(sent.at(-1),[4,11,Buffer.from([3,0,1,0,2,0,0,0])]);
+  assert.deepEqual(sent.at(-2),[2,10,Buffer.from([3,0,0,0,0,0,0])]);
+  assert.equal(s.animation(9),true);
+  assert.deepEqual(sent.at(-1),[4,11,Buffer.from([3,2,4,0,9,0,0,0])]);
+  sent.length=0;s.cancel();
+  assert.deepEqual(sent.at(-1),[4,11,Buffer.from([3,2,4,0,0,0,0,0])]);
+  s.animation(1);sent.length=0;s.drive(20,0,450);
+  assert.ok(sent.some(([t,id,b])=>t===4&&id===11&&b.equals(Buffer.from([3,2,4,0,0,0,0,0]))));
+  assert.deepEqual(sent.at(-1),[2,10,Buffer.from([3,0,0,0,1,20,0])]);
+  assert.equal(s.trickKind,null);
+  assert.equal(s.animation(-1),false);
+});
