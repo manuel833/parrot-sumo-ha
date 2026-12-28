@@ -36,7 +36,11 @@
     }
     set hass(hass){this._hass=hass;this._update();}
     _state(id){return this._hass?.states?.[id];}
-    _available(id){const s=this._state(id);return !!s&&!['unavailable','unknown'].includes(s.state);}
+    _available(id){
+      const s=this._state(id);
+      // HA buttons remain "unknown" until their first press; unavailable is the actual block.
+      return !!s&&s.state!=='unavailable'&&(id.startsWith('button.')||s.state!=='unknown');
+    }
     _online(){return this._state(this.config?.online)?.state==='on';}
     _render(){
       const dir=(id,icon)=>`<button class="direction ${id}" data-dir="${id}" aria-label="${labels[id]}"><ha-icon icon="mdi:${icon}"></ha-icon><small>${labels[id]}</small></button>`;

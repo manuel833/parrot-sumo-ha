@@ -135,3 +135,17 @@ test('native posture and trick command payloads, manual override and stop',()=>{
   assert.equal(s.trickKind,null);
   assert.equal(s.animation(-1),false);
 });
+
+test('controller accepts never-pressed buttons but rejects unavailable buttons and unknown sensors',()=>{
+  const fs=require('node:fs'),vm=require('node:vm');
+  let Card;
+  const context={HTMLElement:class {},window:{},customElements:{get:()=>null,define:(_name,klass)=>{Card=klass;}}};
+  vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname,'controller.js'),'utf8'),context);
+  const card=Object.create(Card.prototype);
+  card._hass={states:{'button.new':{state:'unknown'},'button.blocked':{state:'unavailable'},'button.used':{state:'2026-01-01'},'sensor.test':{state:'unknown'}}};
+  assert.equal(card._available('button.new'),true);
+  assert.equal(card._available('button.blocked'),false);
+  assert.equal(card._available('button.used'),true);
+  assert.equal(card._available('sensor.test'),false);
+  assert.equal(card._available('button.missing'),false);
+});
