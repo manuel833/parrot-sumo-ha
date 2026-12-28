@@ -21,7 +21,7 @@ class Sumo extends EventEmitter {
     this.receivePort=options.receivePort||43210; this.camera=options.camera!==false;
     this.c2dPort=54321; this.seq=new Uint8Array(256); this.connected=false;
     this.lastRx=0; this.video=null; this.speed=0; this.turn=0;
-    this.deadline=0; this.sources=new Set();
+    this.deadline=0; this.sources=new Set(); this.videoStats={packets:0,complete:0,invalid:0,acks:0};
   }
   packet(type,id,data) {
     const h=Buffer.alloc(7);
@@ -32,14 +32,15 @@ class Sumo extends EventEmitter {
     if (!this.udp || !this.connected) return;
     this.udp.send(this.packet(type,id,data),this.c2dPort,this.ip,()=>{});
   }
-  command(project,cls,id,payload=Buffer.alloc(0)) {
+  command(project,cls,id,payload=Buffer.alloc(0),reliable=false) {
     const h=Buffer.alloc(4); h[0]=project; h[1]=cls; h.writeUInt16LE(id,2);
-    this.send(2,10,Buffer.concat([h,payload]));
+    this.send(reliable?4:2,reliable?11:10,Buffer.concat([h,payload]));
   }
   pcmd(speed,turn) {
-    const p=Buffer.alloc(3); p[0]=speed||turn ? 1 : 0; p.writeInt8(speed,1); p.writeInt8(turn,2);
+    const p=Buffer.alloc(3); p[0]=1; p.writeInt8(speed,1); p.writeInt8(turn,2);
     this.command(3,0,0,p);
   }
+  videoEnable(){this.command(3,18,0,Buffer.from([1]),true);}
   drive(speed,turn,ms) {
     if (!this.alive()) return false;
     this.speed=Math.max(-40,Math.min(40,Math.trunc(speed)));
@@ -52,13 +53,13 @@ class Sumo extends EventEmitter {
   cancel(){this.stop();this.command(3,2,0);this.command(3,2,1);const b=Buffer.alloc(4);this.command(3,2,4,b);}
   alive(){return this.connected && this.lastRx>0 && Date.now()-this.lastRx<3500;}
   async connect(){
-    this.close(); this.seq.fill(0);this.video=null;this.lastRx=0;
+    this.close(); this.seq.fill(0);this.video=null;this.lastRx=0;this.videoStats={packets:0,complete:0,invalid:0,acks:0};
     this.udp=dgram.createSocket('udp4');
     const udp=this.udp;
     udp.on('error',err=>{this.emit('fault',err);this.close();});
     udp.on('message',(msg,rinfo)=>{if(rinfo.address===this.ip)this.receive(msg);});
     await new Promise((resolve,reject)=>{
-      udp.once('error',reject);udp.bind(this.receivePort,'0.0.0.0',()=>{udp.off('error',reject);resolve();});
+      udp.once('error',reject);udp.bind(this.receivePort,'0.0.0.0',()=>{udp.off('error',reject);try{udp.setRecvBufferSize(1024*1024);}catch{}resolve();});
     });
     try {
       // Older Jumping Sumo firmware has been used with both SumoPy's
@@ -83,7 +84,7 @@ class Sumo extends EventEmitter {
       if(!Number.isInteger(port)||port<1||port>65535) throw new Error('Invalid c2d port');
       this.c2dPort=port;this.connected=true;this.lastRx=0;
       this.stop();this.command(0,4,0);
-      if(this.camera)this.command(3,18,0,Buffer.from([1]));
+      if(this.camera)this.videoEnable();
       this.timer=setInterval(()=>{
         if(Date.now()>=this.deadline){this.speed=0;this.turn=0;}
         if(!this.alive()){this.speed=0;this.turn=0;this.deadline=0;}
@@ -124,12 +125,14 @@ class Sumo extends EventEmitter {
       this.lastRx=Date.now();
       if(f.type===4 && f.id<128)this.send(1,f.id+128,Buffer.from([f.seq]));
       if(f.id===0 && f.data.length>=8)this.send(2,1,f.data);
-      if(f.id===125 && f.type===3 && f.data.length>=5)this.fragment(f.data);
+      if(f.id===125 && f.type===3 && f.data.length>=5){this.videoStats.packets++;this.fragment(f.data);}
+      if(f.type===1&&f.id===139)this.videoStats.acks++;
       if((f.id===126||f.id===127)&&f.data.length>=4){
         const p=f.data, cmd=p.readUInt16LE(2);
         if(p[0]===0&&p[1]===5&&cmd===1&&p.length>=5&&p[4]<=100)this.emit('battery',p[4]);
         if(p[0]===3&&p[1]===1&&cmd===0&&p.length>=8)this.emit('posture',p.readUInt32LE(4));
         if(p[0]===3&&p[1]===1&&cmd===1&&p.length>=8)this.emit('alert',p.readUInt32LE(4));
+        if(p[0]===3&&p[1]===19&&cmd===0&&p.length>=8)this.emit('videoState',p.readUInt32LE(4));
       }
     }
   }
@@ -142,7 +145,8 @@ class Sumo extends EventEmitter {
     this.send(2,13,ack);
     if(!v.emitted&&v.parts.every(Buffer.isBuffer)){
       v.emitted=true;const jpg=Buffer.concat(v.parts);
-      if(jpg.length>=4&&jpg[0]===255&&jpg[1]===216&&jpg[jpg.length-2]===255&&jpg[jpg.length-1]===217)this.emit('jpeg',jpg);
+      const start=jpg.indexOf(Buffer.from([255,216])), end=jpg.lastIndexOf(Buffer.from([255,217]));
+      if(start>=0&&end>start){this.videoStats.complete++;this.emit('jpeg',jpg.subarray(start,end+2));}else this.videoStats.invalid++;
     }
   }
   close(){

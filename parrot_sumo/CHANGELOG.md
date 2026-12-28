@@ -1,3 +1,10 @@
+## 0.1.2
+- Request video on reliable ARNETWORK channel 11, matching SumoPy.
+- Add camera packet/ACK/frame diagnostics and trim JPEG padding.
+- Neutral PCMD uses flag 1 with zero speed and turn.
+- Increase UDP receive buffer where supported.
+- Include a custom HA dashboard controller (controller.js, controller.yaml).
+
 ## 0.1.1
 - Discovery compatibility: numeric port with NUL (SumoPy), string port without NUL (node-sumo), and legacy string with NUL.
 - Log actual discovery replies or the number of bytes received on connection close.

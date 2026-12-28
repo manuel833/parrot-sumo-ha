@@ -1,6 +1,6 @@
 # Parrot Jumping Sumo für Home Assistant OS
 
-Version 0.1.1 – lokale Home-Assistant-App für den originalen Jumping Sumo.
+Version 0.1.2 – lokale Home-Assistant-App für den originalen Jumping Sumo.
 Die App läuft in HA OS, nicht auf dem Roboter. Kein erneutes Flashen nötig.
 Standard-IP 192.168.2.1. Bei Heimnetz-Umbau die tatsächliche IP eintragen.
 Bei einem Heimnetz-Umbau am Router möglichst eine DHCP-Reservierung einrichten.
@@ -55,6 +55,14 @@ Dashboard bearbeiten → Karte hinzufügen → Manuell → kompletten Inhalt
 einfügen. Falls HA die IDs wegen vorhandener gleichnamiger Entitäten ändert,
 die IDs im YAML anpassen.
 
+## Erweiterte Fernsteuerung
+
+Optional controller.js als JavaScript-Modul-Ressource im Dashboard registrieren
+und controller.yaml als manuelle Karte hinzufügen. Die Karte nutzt dieselben
+MQTT-Entitäten. Gedrückthalten sendet wiederholt kurze Fahrimpulse; Loslassen
+sendet STOP. Bei Netzwerkverlust ist STOP nicht garantiert, daher immer
+in direkter Sichtweite steuern und nur mit intakter Stromversorgung.
+
 ## Optional: echter MJPEG-Stream für go2rtc / HA
 
 In der App-Konfiguration mjpeg_port auf z. B. 8098 setzen und neu starten.
@@ -98,4 +106,4 @@ https://developers.home-assistant.io/docs/apps/configuration/
 Getestet: Node-Syntax, ARSDK-Paketaufbau, ACK/Pong, Batterie, JPEG-Fragmente,
 TCP-Discovery und UDP-Testserver, automatischer Stopp nach Ablauf.
 Nicht getestet: echte Hardware, HA-Supervisor-Installationsbuild und tatsächliche
-MQTT-Discovery in einer realen HA-Instanz. Version 0.1.1 ist ein erster Teststand.
+MQTT-Discovery in einer realen HA-Instanz. Version 0.1.2 ist ein erster Teststand.

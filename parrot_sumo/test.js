@@ -28,7 +28,7 @@ test('motion bounded, zero on stop, no drive without telemetry',()=>{
   assert.equal(s.drive(100,0,10000),false);
   s.lastRx=Date.now();assert.equal(s.drive(100,-100,10000),true);
   assert.equal(s.speed,40);assert.equal(s.turn,-40);assert.ok(s.deadline-Date.now()<=700);
-  s.stop();assert.deepEqual(cmds.at(-1)[3],Buffer.from([0,0,0]));
+  s.stop();assert.deepEqual(cmds.at(-1)[3],Buffer.from([1,0,0]));
 });
 test('TCP discovery + UDP telemetry + automatic stop against simulated Sumo',async(t)=>{
   const net=require('node:net'),dgram=require('node:dgram');
@@ -73,4 +73,14 @@ test('discovery fallback to exact node-sumo bare JSON',async(t)=>{
   t.after(()=>s.close());
   assert.equal((await s.connect()).c2d_port,54321);
   assert.equal(attempts,2);
+});
+
+test('video start is acknowledged on ARNETWORK channel 11 and padded JPEG is trimmed',()=>{
+  const s=new Sumo('127.0.0.1');s.connected=true;
+  const sent=[];s.send=(type,id,data)=>sent.push([type,id,Buffer.from(data)]);
+  s.videoEnable();
+  assert.deepEqual(sent[0],[4,11,Buffer.from([3,18,0,0,1])]);
+  let jpg;s.on('jpeg',j=>jpg=j);
+  s.receive(s.packet(3,125,Buffer.from([0,0,0,0,1,0,255,216,42,255,217,0,0])));
+  assert.deepEqual(jpg,Buffer.from([255,216,42,255,217]));
 });

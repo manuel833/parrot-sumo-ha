@@ -4,7 +4,7 @@ const http=require('node:http');
 const net=require('node:net');
 const mqtt=require('mqtt');
 const {Sumo}=require('./transport');
-const VERSION='0.1.1', ID='parrot_sumo', BASE='parrot_sumo';
+const VERSION='0.1.2', ID='parrot_sumo', BASE='parrot_sumo';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,camera_enabled:true,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
 if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
@@ -55,7 +55,9 @@ robot.on('fault',e=>console.error('UDP:',e.message));
 robot.on('battery',n=>{battery=n;pub('battery',n);available();});
 robot.on('posture',n=>{posture=n;pub('posture',['Stehend','Jumper','Kicker','Blockiert'][n]||'Unbekannt');available();});
 robot.on('alert',n=>{alert=n;if(n===1||n===2)robot.stop();available();});
+robot.on('videoState',state=>console.log('Kamera ARSDK Status:',state));
 robot.on('jpeg',frame=>{
+  if(!lastFrame)console.log('Erstes JPEG empfangen:',frame.length,'Bytes');
   jpeg=frame;lastFrame=Date.now();
   if(lastFrame-lastPub>=500){
     lastPub=lastFrame;pub('jpeg',frame,false);
@@ -127,7 +129,7 @@ async function main(){
       pub('online','ON');available();
       let refresh=0;
       while(!exiting&&robot.alive()){
-        if(Date.now()-refresh>=15000){robot.command(0,4,0);if(cfg.camera_enabled&&Date.now()-lastFrame>5000)robot.command(3,18,0,Buffer.from([1]));refresh=Date.now();}
+        if(Date.now()-refresh>=15000){robot.command(0,4,0);if(cfg.camera_enabled&&Date.now()-lastFrame>5000){console.log('Kamera Diagnose:',JSON.stringify(robot.videoStats));robot.videoEnable();}refresh=Date.now();}
         available();await sleep(1000);
       }
     }catch(e){console.error('Sumo:',e.message);}
