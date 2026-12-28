@@ -54,7 +54,7 @@ All abbreviated buttons use the same `button.parrot_sumo_` prefix. Unavailable b
 **Option B — custom controller (app 0.2.1+):**
 
 1. Start the updated app. It automatically copies its dashboard module into the Home Assistant configuration folder at `www/parrot-sumo/controller.js`. It does not modify dashboards or internal storage.
-2. Register `/local/parrot-sumo/controller.js?v=0.2.1` as a JavaScript module in Settings → Dashboards → Resources (advanced mode may be necessary). If you registered an older version, update its existing URL instead of creating a duplicate. In YAML mode use your existing Lovelace resource configuration.
+2. Register `/local/parrot-sumo/controller.js?v=0.2.3` as a JavaScript module in Settings → Dashboards → Resources (advanced mode may be necessary). If you registered an older version, update its existing URL instead of creating a duplicate. In YAML mode use your existing Lovelace resource configuration.
 3. Edit a dashboard → Add card → **Parrot Sumo Controller** and select the Sumo connection entity. Or use a manual card:
 
 ```yaml
@@ -62,7 +62,7 @@ type: custom:parrot-sumo-controller
 entity: binary_sensor.parrot_sumo_online
 ```
 
-The card discovers other entities on the same MQTT device from the entity registry (including renamed siblings when registry data is available). The default entity IDs also work on restricted/older frontends. It overlays two independent proportional joysticks on the MQTT camera feed: left for motion, right for steering; both can be held together. Release, blur, hidden tab or STOP requests neutral movement; a firmware-side short command pulse also expires if control is interrupted. Use arrows/WASD while the camera area is focused. MQTT JPEGs update at up to approximately two frames per second, not full-rate video. Keep the controlling browser and HA clocks synchronized to reject delayed drive commands.
+The card discovers other entities on the same MQTT device from the entity registry (including renamed siblings when registry data is available). The default entity IDs also work on restricted/older frontends. It overlays two independent proportional joysticks on the MQTT camera feed: left for motion, right for steering; both can be held together. Release, blur, hidden tab or STOP requests neutral movement; a firmware-side short command pulse also expires if control is interrupted. Use arrows/WASD while the camera area is focused. MQTT JPEGs are published at up to eight frames per second; slow connections skip frames instead of accumulating them. The controller requests only one fresh snapshot at a time and shows the bridge’s accepted/rejected drive status. Keep the browser and HA clocks synchronized; a small round-trip clock correction is attempted if timestamps differ. Use the collapsible Direction buttons to test bounded native drive independently of the joysticks.
 
 If the resource copy fails, download [controller.js](controller.js) manually to `www/parrot-sumo/controller.js`. Clear the frontend cache after updating. No extra HACS repository is required.
 

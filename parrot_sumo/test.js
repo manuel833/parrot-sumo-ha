@@ -229,3 +229,37 @@ test('maintenance parses partial progress, verified version and real error',asyn
   await assert.rejects(runWifiCommand('192.0.2.10',{spawnProcess,onProgress:(p,m)=>seen.push([p,m]),onVersion:v=>seen.push(v)}),/WLAN-Aktivierung fehlt/);
   assert.deepEqual(seen,[[20,'Übertragen'],'0.2.1']);
 });
+
+test('video publication drops old images during backpressure and never queues a frame',()=>{
+  const {LatestFramePublisher}=require('./video');const p=new LatestFramePublisher(125);let done,sent=[];
+  const offer=(frame,now,buffered=0)=>p.offer(frame,{now,buffered,send:(picture,cb)=>{sent.push(picture);done=cb;}});
+  assert.equal(offer('first',0),true);assert.equal(offer('busy',200),false);done();
+  assert.equal(offer('buffered',300,65*1024),false);
+  assert.equal(offer('latest',400),true);const oldDone=done;p.reset();assert.equal(offer('new session',401),true);
+  oldDone();assert.equal(offer('still busy',600),false);done();assert.equal(offer('last',601),true);
+  assert.deepEqual(sent,['first','latest','new session','last']);
+});
+test('late UDP image fragments cannot overwrite the latest received image; sequence wrap works',()=>{
+  const s=new Sumo('127.0.0.1');s.connected=true;const images=[];s.on('jpeg',j=>images.push(j[2]));
+  const fragment=(num,value)=>s.fragment(Buffer.from([num&255,num>>8,0,0,1,255,216,value,255,217]));
+  fragment(65535,1);fragment(0,2);fragment(65535,3);fragment(1,4);fragment(0,5);
+  assert.deepEqual(images,[1,2,4]);
+});
+test('clock correction is conservative and rejects stale round trip samples',()=>{
+  const {clockCorrection}=require('./controller');const {inspectDrive}=require('./control');
+  assert.equal(clockCorrection(10000,16000,10100),5900);
+  assert.equal(clockCorrection(10000,16000,11000),null);
+  const now=1700000000000;const r=inspectDrive('20,0,'+(now-3000),now);
+  assert.equal(r.reason,'clock_or_delay');assert.equal(r.axes,null);assert.equal(r.receivedAt,now);
+  assert.equal(inspectDrive('20,0,'+now,now).axes.speed,20);
+});
+
+test('controller sends joystick value via the HA text service and explicit entity target',async()=>{
+  const fs=require('node:fs'),vm=require('node:vm');let Card;
+  const context={HTMLElement:class {},window:{},document:{hidden:false},setTimeout,clearTimeout,customElements:{get:()=>null,define:(name,klass)=>{if(name==='parrot-sumo-controller')Card=klass;}}};
+  vm.runInNewContext(fs.readFileSync(require('node:path').join(__dirname,'controller.js'),'utf8'),context);
+  const card=Object.create(Card.prototype);card._driving=true;card._pending=false;card._clockOffset=0;card._sentTimes=new Map();card._axes={speed:1,turn:-.5};
+  card._ids={joystick:'text.robot_axes'};card._canDrive=()=>true;card._state=()=>({state:'20'});
+  let requested;card._hass={callService:(domain,service,data,target)=>{requested={domain,service,value:data.value,entity_id:target.entity_id};card._driving=false;return Promise.resolve();}};
+  await card._pulse();assert.equal(requested.domain,'text');assert.equal(requested.service,'set_value');assert.equal(requested.entity_id,'text.robot_axes');assert.match(requested.value,/^20,-10,\d{13}$/);assert.equal(card._pending,false);
+});

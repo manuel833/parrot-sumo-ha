@@ -1,3 +1,8 @@
+## 0.2.3
+- Lower-latency camera: up to 8 new MQTT JPEGs per second, no video backlog, a single bounded snapshot request and stale fragment rejection.
+- Confirm accepted or rejected joystick commands, show the bridge response and clock/latency errors. Correct client clock skew only with a fresh round trip, keep bounded deadman stop and reject pre-STOP commands.
+- Add native directional buttons as a diagnostic and fallback for driving.
+
 ## 0.2.2
 - AP recovery no longer uses `mv`: verifies and copies staged scripts while the startup hook is disabled. Resumes partial transfers and preserves the first backup.
 - Enabled Wi-Fi upgrades use noninteractive BusyBox rename and reclaim cache before activation. Wi-Fi script version remains 0.2.1.

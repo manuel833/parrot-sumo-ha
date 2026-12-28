@@ -3,17 +3,20 @@ const fs=require('node:fs');
 const http=require('node:http');
 const net=require('node:net');
 const path=require('node:path');
-const {parseDrive}=require('./control');
+const {inspectDrive}=require('./control');
+const {LatestFramePublisher}=require('./video');
 const {runWifiCommand,WIFI_VERSION}=require('./maintenance');
 const mqtt=require('mqtt');
 const {Sumo,retryDelay}=require('./transport');
-const VERSION='0.2.2', ID='parrot_sumo', BASE='parrot_sumo';
+const VERSION='0.2.3', ID='parrot_sumo', BASE='parrot_sumo';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,enable_tricks:false,enable_maintenance:false,camera_enabled:false,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
 if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
 if(!Number.isInteger(cfg.drive_ms)||cfg.drive_ms<100||cfg.drive_ms>700)throw Error('drive_ms: 100–700');
 if(!Number.isInteger(cfg.mjpeg_port)||cfg.mjpeg_port<0||cfg.mjpeg_port>65535)throw Error('mjepg_port ungültig');
-let mqttClient, exiting=false, online=false, speed=20, battery=null, posture=null, alert=null, lastFrame=0, lastPub=0, jpeg=null;
+let mqttClient, exiting=false, online=false, speed=20, battery=null, posture=null, alert=null, lastFrame=0, jpeg=null;
+const framePublisher=new LatestFramePublisher(125);
+let driveStatus='idle',driveSent=0,driveRejected=0,driveDiagAt=0,driveBarrier=0;
 let maintaining=false, maintenanceStatus='idle', installedWifi='unverified', maintenanceProgress=0, maintenanceMessage='Noch nicht geprüft';
 const streams=new Set(), retained=new Map();
 const postures={posture_standing:[0,'Aufrichten / Balance','mdi:human-handsup'],posture_jumper:[1,'Sprungposition','mdi:arrow-up-bold-box'],posture_kicker:[2,'Kicker-Position','mdi:soccer']};
@@ -38,6 +41,15 @@ function available(){
   pub('trick_jump',jumpsAllowed()?'online':'offline');
   pub('camera_status',online&&robot.camera&&Date.now()-lastFrame<5000?'online':'offline');
 }
+function reportDrive(status,result,reason){
+  const now=Date.now();
+  if(driveStatus===status&&now-driveDiagAt<500)return;
+  const changed=driveStatus!==status;driveStatus=status;driveDiagAt=now;
+  pub('drive_status',status);
+  pub('drive_detail',JSON.stringify({reason:reason||null,accepted:driveSent,rejected:driveRejected,client_ms:result?.clientTime??null,server_ms:result?.receivedAt??now}));
+  if(status==='rejected'&&changed)console.warn('Joystick verworfen:',reason);
+  else if(status==='active'&&changed)console.log('Joystick bestätigt:',result.axes.speed,result.axes.turn);
+}
 function publishMaintenance(){
   pub('wifi_update_status',maintenanceStatus);
   pub('wifi_update_detail',JSON.stringify({message:maintenanceMessage,progress:maintenanceProgress,installed_version:installedWifi,latest_version:WIFI_VERSION,enabled:cfg.enable_maintenance}));
@@ -57,6 +69,8 @@ function discover(){
   entity('sensor','posture','Position',{state_topic:BASE+'/posture',icon:'mdi:robot'});
   entity('number','speed','Geschwindigkeit',{command_topic:BASE+'/cmd/speed',state_topic:BASE+'/speed',min:10,max:40,step:5,mode:'slider',unit_of_measurement:'%',icon:'mdi:speedometer'},['bridge','drive']);
   entity('text','joystick','Joystick command',{command_topic:BASE+'/cmd/joystick',min:17,max:22,pattern:'^-?[0-9]{1,2},-?[0-9]{1,2},[0-9]{13}$',retain:false,qos:0,optimistic:false,state_topic:BASE+'/joystick_state',icon:'mdi:gamepad-variant'},['bridge','drive']);
+  entity('sensor','drive_status','Fahrsteuerung Status',{state_topic:BASE+'/drive_status',json_attributes_topic:BASE+'/drive_detail',entity_category:'diagnostic',icon:'mdi:gamepad-variant'},['bridge']);
+  pub('drive_status',driveStatus);
   entity('button','wifi_update','WLAN-Startskript aktualisieren',{command_topic:BASE+'/cmd/wifi_update',payload_press:'PRESS',entity_category:'config',icon:'mdi:update'},['bridge','maintenance']);
   entity('button','wifi_check','WLAN-Update prüfen',{command_topic:BASE+'/cmd/wifi_check',payload_press:'PRESS',entity_category:'diagnostic',icon:'mdi:magnify'},['bridge','maintenance']);
   entity('update','wifi_scripts','WLAN-Startskripte',{state_topic:BASE+'/wifi_update_version',command_topic:BASE+'/cmd/wifi_install',payload_install:'INSTALL',device_class:'firmware',entity_category:'config',retain:false,qos:0},['bridge','maintenance_update']);
@@ -85,13 +99,10 @@ robot.on('videoState',state=>console.log('Kamera ARSDK Status:',state));
 robot.on('jpeg',frame=>{
   if(!lastFrame)console.log('Erstes JPEG empfangen:',frame.length,'Bytes');
   jpeg=frame;lastFrame=Date.now();
-  if(lastFrame-lastPub>=500){
-    lastPub=lastFrame;pub('jpeg',frame,false);
-  }
+  framePublisher.offer(frame,{now:lastFrame,ready:!!mqttClient?.connected,buffered:mqttClient?.stream?.writableLength||0,send:(picture,done)=>mqttClient.publish(BASE+'/jpeg',picture,{qos:0,retain:false},done)});
   for(const res of streams){
-    if(res.writableLength>512*1024)continue;
-    res.write('--sumoframe\r\nContent-Type: image/jpeg\r\nContent-Length: '+frame.length+'\r\n\r\n');
-    res.write(frame);res.write('\r\n');
+    if(res.writableNeedDrain||res.writableLength>64*1024)continue;
+    res.write(Buffer.concat([Buffer.from('--sumoframe\r\nContent-Type: image/jpeg\r\nContent-Length: '+frame.length+'\r\n\r\n'),frame,Buffer.from('\r\n')]));
   }
 });
 function command(topic,buf,packet){
@@ -100,20 +111,24 @@ function command(topic,buf,packet){
   const key=topic.slice((BASE+'/cmd/').length);
   if(!topic.startsWith(BASE+'/cmd/'))return;
   const val=buf.toString();
-  if(key==='stop'&&val==='PRESS'){robot.cancel();return;}
+  if(key==='stop'&&val==='PRESS'){driveBarrier=Date.now();robot.cancel();reportDrive('idle',null,'stop');return;}
   if((key==='wifi_update'&&val==='PRESS')||(key==='wifi_install'&&val==='INSTALL')){void startMaintenance('upgrade');return;}
   if(key==='wifi_check'&&val==='PRESS'){void startMaintenance('status');return;}
+  if(key==='joystick'){
+    const result=inspectDrive(val),axes=result.axes;
+    const blocked=maintaining?'maintenance':!robot.alive()||!online?'offline':!cfg.enable_drive?'disabled':alert===1||alert===2?'battery_warning':null;
+    const reason=blocked||result.reason||((axes.speed||axes.turn)&&result.clientTime<=driveBarrier?'before_stop':null);
+    if(reason){driveRejected++;reportDrive('rejected',result,reason);return;}
+    if(axes.speed===0&&axes.turn===0){robot.stop();driveBarrier=Date.now();}
+    else if(!robot.drive(Math.max(-speed,Math.min(speed,axes.speed)),Math.max(-speed,Math.min(speed,axes.turn)),cfg.drive_ms)){
+      driveRejected++;reportDrive('rejected',result,'offline');return;
+    }
+    driveSent++;if(Date.now()-driveDiagAt>=500||driveStatus!==(axes.speed||axes.turn?'active':'idle'))pub('joystick_state',val,false);reportDrive(axes.speed||axes.turn?'active':'idle',result);return;
+  }
   if(maintaining)return;
   if(!robot.alive()||!online||!cfg.enable_drive)return;
   if(key==='speed'){const n=Number(val);if(Number.isFinite(n)&&n>=10&&n<=40){speed=Math.round(n);pub('speed',speed);}return;}
   if(alert===1||alert===2)return;
-  if(key==='joystick'){
-    const axes=parseDrive(val);
-    if(!axes)return;
-    if(axes.speed===0&&axes.turn===0)robot.stop();
-    else robot.drive(Math.max(-speed,Math.min(speed,axes.speed)),Math.max(-speed,Math.min(speed,axes.turn)),cfg.drive_ms);
-    return;
-  }
   if(val!=='PRESS')return;
   const directions={forward:[speed,0],backward:[-speed,0],left:[0,-speed],right:[0,speed]};
   if(Object.hasOwn(directions,key)){
@@ -181,8 +196,8 @@ async function main(){
     mqttClient.subscribe([BASE+'/cmd/+','homeassistant/status'],{qos:0});discover();
   });
   mqttClient.on('message',command);
-  mqttClient.on('offline',()=>robot.cancel());
-  mqttClient.on('close',()=>robot.cancel());
+  mqttClient.on('offline',()=>{driveBarrier=Date.now();robot.cancel();framePublisher.reset();});
+  mqttClient.on('close',()=>{driveBarrier=Date.now();robot.cancel();framePublisher.reset();});
   mqttClient.on('error',e=>console.error('MQTT:',e.message));
   if(cfg.camera_enabled&&cfg.mjpeg_port>0){
     const server=http.createServer((req,res)=>{
@@ -215,7 +230,8 @@ async function main(){
       let refresh=0, cameraDiagnostic=false;
       while(!exiting&&robot.alive()){
         if(Date.now()-refresh>=15000){robot.command(0,4,0);if(robot.camera&&!cameraDiagnostic&&Date.now()-sessionStarted>=15000&&Date.now()-lastFrame>5000){console.log('Kamera Diagnose:',JSON.stringify(robot.videoStats));cameraDiagnostic=true;}refresh=Date.now();}
-        available();await sleep(1000);
+        if(driveStatus==='active'&&Date.now()>=robot.deadline)reportDrive('idle',null,'timeout');
+        available();await sleep(500);
       }
     }catch(e){failureReason=e.unreachable?(e.code||'Netzwerk nicht erreichbar'):e.message;}
     finally{
@@ -230,7 +246,7 @@ async function main(){
           robot.camera=false;
         }
       }
-      online=false;robot.close();pub('online','OFF');available();for(const res of streams)res.end();streams.clear();}
+      online=false;driveBarrier=Date.now();robot.close();reportDrive('idle',null,'offline');pub('online','OFF');available();for(const res of streams)res.end();streams.clear();}
     if(!exiting){
       const delay=sessionStarted?500:retryDelay(Date.now()-attemptStarted);
       if(!lastRetryLog||Date.now()-lastRetryLog>=60000){

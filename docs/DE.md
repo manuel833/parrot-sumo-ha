@@ -85,7 +85,7 @@ Bei einem Sumo ohne bestehende aktivierte WLAN-Konvertierung stattdessen die [Er
 
 Die App startet standardmäßig ohne Fahr-, Sprung- und Trickfreigabe. Erst mit sicherer Stromversorgung und freier Umgebung einzeln aktivieren.
 
-Die App kopiert den Controller ab 0.2.0 automatisch in den Home-Assistant-Konfigurationsordner. In **Einstellungen → Dashboards → Ressourcen** einmal die JavaScript-Modul-Ressource `/local/parrot-sumo/controller.js?v=0.2.1` hinzufügen (bei einer alten Ressource nur die URL aktualisieren). Danach im Dashboard den Parrot Sumo Controller wählen oder diese Karte anlegen:
+Die App kopiert den Controller ab 0.2.0 automatisch in den Home-Assistant-Konfigurationsordner. In **Einstellungen → Dashboards → Ressourcen** einmal die JavaScript-Modul-Ressource `/local/parrot-sumo/controller.js?v=0.2.3` hinzufügen (bei einer alten Ressource nur die URL aktualisieren). Danach im Dashboard den Parrot Sumo Controller wählen oder diese Karte anlegen:
 
 ```yaml
 type: custom:parrot-sumo-controller

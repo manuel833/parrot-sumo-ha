@@ -55,7 +55,7 @@ The robot must have an intact, suitable battery and a safe test area before enab
 
 ## 4. Add the controller dashboard
 
-The app installs the custom controller module automatically. Register `/local/parrot-sumo/controller.js?v=0.2.1` once as a dashboard JavaScript module, then add the controller from the card picker or use:
+The app installs the custom controller module automatically. Register `/local/parrot-sumo/controller.js?v=0.2.3` once as a dashboard JavaScript module, then add the controller from the card picker or use:
 
 ```yaml
 type: custom:parrot-sumo-controller

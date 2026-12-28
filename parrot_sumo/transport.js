@@ -194,6 +194,8 @@ class Sumo extends EventEmitter {
   fragment(p){
     const num=p.readUInt16LE(0),idx=p[3],count=p[4];
     if(!count||count>128||idx>=count)return;
+    // Do not let an older reordered UDP fragment replace the newer image.
+    if(this.video&&num!==this.video.num&&((num-this.video.num+65536)%65536)>=32768)return;
     if(!this.video||this.video.num!==num||this.video.count!==count)this.video={num,count,parts:Array(count).fill(null),ack:Buffer.alloc(16),emitted:false};
     const v=this.video;v.parts[idx]=p.subarray(5);v.ack[idx>>3]|=1<<(idx%8);
     if(this.videoAckInterval>=0){

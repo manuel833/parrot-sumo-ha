@@ -1,5 +1,5 @@
 name: Parrot Jumping Sumo
-version: "0.2.2"
+version: "0.2.3"
 slug: parrot_sumo
 description: Local MQTT control, camera-overlay joysticks, native tricks and optional Wi-Fi maintenance for Parrot Jumping Sumo
 url: https://github.com/manuel833/parrot-sumo-ha
