@@ -88,6 +88,14 @@ cd tools/wifi
 python3 install.py upgrade SUMO_LAN_IP
 ```
 
+**Direct Sumo AP:** If the robot already has an enabled Wi-Fi conversion and is now staying in its stock AP fallback mode, update your local checkout **before** switching Wi-Fi, then connect to the robot's AP and run from the repository root:
+
+```sh
+python3 tools/wifi/install.py upgrade 192.168.2.1
+```
+
+Do not attempt the upgrade during a short temporary AP boot window: switching to LAN can interrupt script replacement. Wait for a stable AP fallback, or use the reachable LAN address instead. The direct AP command is only for an existing, activated conversion; for an unmodified robot use the initial installation procedure.
+
 If already in the `tools/wifi` directory, omit the `cd` command. The upgrade verifies and backs up the previous scripts as `.previous` files, stages and checks the new scripts, and leaves the saved SSID and PSK untouched. Power cycle only after the command completes successfully. The earlier 45-second AP window is replaced by three quick connection attempts and one automatic AP fallback boot.
 
 If the target network is unusable, let all three attempts fail and wait for the AP fallback. If software reboot hangs, manually power cycle; the persisted recovery marker tells the next boot to stay in AP mode once. If client mode gets a lease but the network isolates the robot, temporarily make the target SSID unavailable to provoke fallback. Do not rely on the old 45-second rescue window after the upgrade.

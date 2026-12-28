@@ -64,6 +64,14 @@ entity: binary_sensor.parrot_sumo_online
 
 Select just the connection entity: the controller finds its camera, telemetry, controls and maintenance entities on the same device. The [built-in cards](parrot_sumo/dashboard.yaml) remain available. See [dashboard installation](parrot_sumo/DOCS.md#controller-dashboard) and [Wi-Fi maintenance](parrot_sumo/DOCS.md#update-the-sumos-wi-fi-scripts-from-home-assistant).
 
+## Support this project
+
+If you find the Home Assistant app, controller or ongoing maintenance useful, you can optionally [☕ buy Manuel833 a coffee](https://buymeacoffee.com/manuel833). Donations support this project's development and are not required to use it.
+
+### Credits
+
+The optional Wi-Fi conversion is adapted from [CoyoteProd/Jumping-PEAP](https://github.com/CoyoteProd/Jumping-PEAP), whose WPA supplicant and libraries are downloaded from the pinned upstream revision. The adapted installer is published under AGPL-3.0-only. ARSDK packet handling also draws on [node-sumo](https://github.com/alronz/node-sumo) (MIT). Thanks to the original developers for making this project possible. Donations here support the Home Assistant bridge, dashboard, documentation and maintenance, not the upstream projects. See [third-party notices](THIRD_PARTY.md) for attribution and licenses.
+
 ## Compatibility and status
 
 - Target: original Parrot Jumping Sumo (ARSDK 3, Linux/ARMv5).

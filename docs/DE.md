@@ -69,6 +69,18 @@ python3 install.py upgrade SUMO_LAN_IP
 
 Aus dem Repository-Stammverzeichnis ausführen. SSID und Passwort bleiben erhalten; die bisherigen Startskripte werden als `.previous` gesichert. Nach erfolgreicher Ausgabe das Gerät neu starten. Beim neuen Ablauf gibt es kein 45-Sekunden-AP-Fenster mehr; falls das Ziel-WLAN nicht erreichbar ist, folgt nach drei Versuchen ein AP-Fallback-Neustart. Weitere Details und Rückkehr zu den alten Skripten siehe [WLAN-Anleitung](WIFI_SETUP.md#upgrading-an-existing-wi-fi-conversion).
 
+### Direkt über das originale Sumo-WLAN aktualisieren
+
+Falls der bereits umgebaute Sumo dauerhaft im AP-Rückfallmodus erreichbar ist, verbinde den Computer direkt mit seinem WLAN. Lade das Repository **vorher im Internet** auf den neuesten Stand. Dann mit bestehender WLAN-Installation:
+
+```sh
+python3 tools/wifi/install.py upgrade 192.168.2.1
+```
+
+Der Befehl wird im Repository-Stammverzeichnis ausgeführt und verwendet hier die originale AP-IP statt einer LAN-IP. Kein `prepare`, keine neue Passworteingabe und keine erneute Erstinstallation notwendig. Nicht während des kurzen AP-Fensters eines alten Startskripts aktualisieren: Der Sumo könnte sonst während des Schreibens ins Heimnetz wechseln. Wenn das originale WLAN nur kurz erscheint, warte auf einen stabilen AP-Rückfall oder führe das Update über die LAN-Verbindung aus. Erst nach erfolgter Bestätigung der Aktualisierung bei stabiler Stromversorgung neu starten.
+
+Bei einem Sumo ohne bestehende aktivierte WLAN-Konvertierung stattdessen die [Erstinstallation](WIFI_SETUP.md) verwenden.
+
 ## App und Controller
 
 Die App startet standardmäßig ohne Fahr-, Sprung- und Trickfreigabe. Erst mit sicherer Stromversorgung und freier Umgebung einzeln aktivieren.
@@ -85,3 +97,10 @@ Die Karte erkennt die übrigen Entitäten desselben MQTT-Geräts selbstständig 
 Siehe [vollständige App-Dokumentation](../parrot_sumo/DOCS.md) für Konfiguration, MJPEG-Stream und Fehlerbehebung.
 
 **Sicherheit:** Das originale Gerät besitzt eine ungeschützte Root-Telnet-Konsole. Nur in einem vertrauenswürdigen, möglichst getrennten IoT-Netz betreiben, keine Portweiterleitung ins Internet. Die WLAN-Modifikation wurde auf einem originalen Sumo getestet; der verallgemeinerte Installer und manche Tricks benötigen noch reale Tests.
+
+
+## Unterstützung und Danksagung
+
+Wenn dir die Home-Assistant-App gefällt, kannst du die Weiterentwicklung freiwillig über [☕ Buy Me a Coffee – Manuel833](https://buymeacoffee.com/manuel833) unterstützen.
+
+Vielen Dank an [CoyoteProd/Jumping-PEAP](https://github.com/CoyoteProd/Jumping-PEAP) als Grundlage des optionalen WLAN-Installers (AGPL-3.0) und [node-sumo](https://github.com/alronz/node-sumo) für die ARSDK-Protokollgrundlage (MIT). Die Spenden unterstützen die Home-Assistant-App, den Controller und deren Weiterentwicklung. [Lizenzen und Quellen](../THIRD_PARTY.md).

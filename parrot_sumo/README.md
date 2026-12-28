@@ -14,3 +14,9 @@ Start with movement, tricks and camera disabled, configure the robot's reachable
 For installation, configuration, dashboard setup, safe operation and troubleshooting, open the **Documentation** tab.
 
 Independent experimental community project. Original Jumping Sumo is the target hardware; other Parrot models are not verified.
+
+## Support and credits
+
+[☕ Buy Manuel833 a coffee](https://buymeacoffee.com/manuel833) to support this independent Home Assistant app and controller. Donations are entirely optional.
+
+The optional Wi-Fi conversion is adapted from [CoyoteProd/Jumping-PEAP](https://github.com/CoyoteProd/Jumping-PEAP) (AGPL-3.0); ARSDK packet layouts are adapted from [node-sumo](https://github.com/alronz/node-sumo) (MIT). See the [third-party notices](https://github.com/manuel833/parrot-sumo-ha/blob/main/THIRD_PARTY.md).
