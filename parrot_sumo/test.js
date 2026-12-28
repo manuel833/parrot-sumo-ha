@@ -11,6 +11,7 @@ test('ARNETWORK frame header and multiple frames',()=>{
 });
 test('battery, pong, ACK, JPEG reassembly and duplicate fragment handling',()=>{
   const s=new Sumo('127.0.0.1');s.connected=true;
+  s.videoAckInterval=0; // Old firmware that explicitly requests per-fragment ACKs.
   const sent=[];s.send=(type,id,data)=>sent.push([type,id,Buffer.from(data)]);
   let battery;const photos=[];
   s.on('battery',n=>battery=n);s.on('jpeg',x=>photos.push(x));
@@ -44,13 +45,14 @@ test('TCP discovery + UDP telemetry + automatic stop against simulated Sumo',asy
   });
   tcp.on('connection',socket=>socket.on('data',msg=>{
     assert.equal(JSON.parse(msg.toString().replace(/\0/g,'')).d2c_port,43219);
-    socket.end(JSON.stringify({status:0,c2d_port:udp.address().port})+'\0');
+    socket.end(JSON.stringify({status:0,c2d_port:udp.address().port,arstream_max_ack_interval:-1})+'\0');
   }));
   await new Promise((resolve,reject)=>{tcp.once('error',reject);tcp.listen(0,'127.0.0.1',resolve);});
   s.discoveryPort=tcp.address().port;
   await s.connect();
   await new Promise(r=>setTimeout(r,150));
   assert.equal(s.alive(),true);
+  assert.equal(s.videoAckInterval,-1);
   assert.equal(s.drive(20,0,100),true);
   await new Promise(r=>setTimeout(r,250));
   const pcmds=received.filter(f=>f.id===10&&f.data.length===7&&f.data[0]===3);
@@ -94,4 +96,22 @@ test('ordinary drive release sends only neutral PCMD, not jump emergency command
   assert.equal(sent[1][1],12);
   sent.length=0;s.cancel();
   assert.equal(sent.length,1);
+});
+
+test('negative or missing ACK interval suppresses video ACKs but keeps JPEG and control ACKs',()=>{
+  const s=new Sumo('127.0.0.1');s.connected=true;
+  const sent=[];const photos=[];
+  s.send=(type,id,data)=>sent.push([type,id,Buffer.from(data)]);
+  s.on('jpeg',j=>photos.push(j));
+  for(const [i,interval] of [-1,-5].entries()){
+    s.videoAckInterval=interval;
+    s.receive(s.packet(3,125,Buffer.from([i,0,0,0,1,255,216,42,255,217])));
+  }
+  assert.equal(photos.length,2);
+  assert.equal(sent.length,0);
+  s.receive(s.packet(4,126,Buffer.from([0,5,1,0,77])));
+  assert.equal(sent[0][1],254);
+  s.camera=false;
+  s.receive(s.packet(3,125,Buffer.from([3,0,0,0,1,255,216,42,255,217])));
+  assert.equal(photos.length,2);
 });

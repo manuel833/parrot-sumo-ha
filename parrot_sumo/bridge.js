@@ -4,9 +4,9 @@ const http=require('node:http');
 const net=require('node:net');
 const mqtt=require('mqtt');
 const {Sumo}=require('./transport');
-const VERSION='0.1.3', ID='parrot_sumo', BASE='parrot_sumo';
+const VERSION='0.1.4', ID='parrot_sumo', BASE='parrot_sumo';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,camera_enabled:true,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
+const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,camera_enabled:false,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
 if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
 if(!Number.isInteger(cfg.drive_ms)||cfg.drive_ms<100||cfg.drive_ms>700)throw Error('drive_ms: 100–700');
 if(!Number.isInteger(cfg.mjpeg_port)||cfg.mjpeg_port<0||cfg.mjpeg_port>65535)throw Error('mjepg_port ungültig');
@@ -24,7 +24,7 @@ function available(){
   pub('bridge','online');pub('robot',online?'online':'offline');
   pub('drive',online&&cfg.enable_drive?'online':'offline');
   pub('jump',online&&cfg.enable_drive&&cfg.enable_jump&&posture===1&&battery!==null&&battery>=30&&alert!==1&&alert!==2?'online':'offline');
-  pub('camera_status',online&&cfg.camera_enabled&&Date.now()-lastFrame<5000?'online':'offline');
+  pub('camera_status',online&&robot.camera&&Date.now()-lastFrame<5000?'online':'offline');
 }
 const dev={identifiers:[ID],name:'Parrot Sumo',manufacturer:'Parrot',model:'Jumping Sumo',sw_version:VERSION};
 function discover(){
@@ -130,13 +130,23 @@ async function main(){
       if(!robot.alive())throw Error('Keine ARSDK UDP-Telemetrie; Port 43210 prüfen.');
       online=true;console.log('Sumo ARSDK verbunden, UDP-Port',robot.c2dPort);
       pub('online','ON');available();
-      let refresh=0;
+      if(robot.camera){
+        console.log('Kamera einmal aktivieren, ARStream ACK-Intervall:',robot.videoAckInterval);
+        robot.videoEnable();
+      }
+      const sessionStarted=Date.now();
+      let refresh=0, cameraDiagnostic=false;
       while(!exiting&&robot.alive()){
-        if(Date.now()-refresh>=15000){robot.command(0,4,0);if(cfg.camera_enabled&&Date.now()-lastFrame>5000){console.log('Kamera Diagnose:',JSON.stringify(robot.videoStats));robot.videoEnable();}refresh=Date.now();}
+        if(Date.now()-refresh>=15000){robot.command(0,4,0);if(robot.camera&&!cameraDiagnostic&&Date.now()-sessionStarted>=15000&&Date.now()-lastFrame>5000){console.log('Kamera Diagnose:',JSON.stringify(robot.videoStats));cameraDiagnostic=true;}refresh=Date.now();}
         available();await sleep(1000);
       }
     }catch(e){console.error('Sumo:',e.message);}
-    finally{online=false;robot.close();pub('online','OFF');available();for(const res of streams)res.end();streams.clear();}
+    finally{
+      if(!exiting&&online&&robot.camera){
+        console.warn('Verbindung mit aktivierter Kamera verloren; Kamera bis zum nächsten App-Neustart deaktiviert.');
+        robot.camera=false;
+      }
+      online=false;robot.close();pub('online','OFF');available();for(const res of streams)res.end();streams.clear();}
     if(!exiting)await sleep(3000);
   }
 }

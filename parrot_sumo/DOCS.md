@@ -1,6 +1,6 @@
 # Parrot Jumping Sumo für Home Assistant OS
 
-Version 0.1.3 – lokale Home-Assistant-App für den originalen Jumping Sumo.
+Version 0.1.4 – lokale Home-Assistant-App für den originalen Jumping Sumo.
 Die App läuft in HA OS, nicht auf dem Roboter. Kein erneutes Flashen nötig.
 Standard-IP 192.168.2.1. Bei Heimnetz-Umbau die tatsächliche IP eintragen.
 Bei einem Heimnetz-Umbau am Router möglichst eine DHCP-Reservierung einrichten.
@@ -83,8 +83,7 @@ camera_view: live setzen. Alternativ die Stream-URL in go2rtc verwenden.
   Keine andere Fernsteuerungs-App während des Tests verwenden.
 * Keine UDP-Telemetrie: HA muss UDP 43210 vom Sumo erreichen; VLAN/Firewall
   prüfen. Sumo akzeptiert normalerweise die Discovery und den UDP-Port 54321.
-* Keine Kamera: camera_enabled prüfen. Die Bridge versucht Video bei
-  ausbleibenden Bildern erneut anzufordern.
+* Keine Kamera: camera_enabled prüfen. Seit 0.1.4 ist die Kamera standardmäßig aus und wird pro Verbindung nur einmal angefordert. Bei Verbindungsverlust mit aktiver Kamera wird sie bis zum App-Neustart deaktiviert.
 * MQTT-Kamera zeigt kein flüssiges Video: optionalen MJPEG-Endpunkt nutzen.
 * Rückgängig: App stoppen/deinstallieren. Das verändert den Sumo weder
   beim Installieren noch beim Deinstallieren. Retained Discovery-Einträge
@@ -106,4 +105,4 @@ https://developers.home-assistant.io/docs/apps/configuration/
 Getestet: Node-Syntax, ARSDK-Paketaufbau, ACK/Pong, Batterie, JPEG-Fragmente,
 TCP-Discovery und UDP-Testserver, automatischer Stopp nach Ablauf.
 Nicht getestet: echte Hardware, HA-Supervisor-Installationsbuild und tatsächliche
-MQTT-Discovery in einer realen HA-Instanz. Version 0.1.3 ist ein erster Teststand.
+MQTT-Discovery in einer realen HA-Instanz. Version 0.1.4 ist ein erster Teststand.

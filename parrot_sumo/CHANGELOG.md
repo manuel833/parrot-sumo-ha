@@ -1,3 +1,9 @@
+## 0.1.4
+- Honor the negotiated ARStream ACK interval: negative or missing means no video ACKs; JPEG assembly still works.
+- Start experimental video once after control telemetry is established; no repeated camera-enable commands.
+- Camera is opt-in by default and disabled for subsequent reconnects after a connection loss with video active.
+- Add regression test for no-ACK streaming (Parrot ARSDK Protocols §5.3).
+
 ## 0.1.3
 - Separate normal driving stop from emergency jump motor stop; normal release sends zero speed and turn only.
 - Cancel an active jump only on intentional stop or connection loss.

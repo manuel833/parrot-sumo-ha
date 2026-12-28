@@ -19,7 +19,7 @@ class Sumo extends EventEmitter {
   constructor(ip, options={}) {
     super(); this.ip=ip; this.discoveryPort=options.discoveryPort||44444;
     this.receivePort=options.receivePort||43210; this.camera=options.camera!==false;
-    this.c2dPort=54321; this.seq=new Uint8Array(256); this.connected=false;
+    this.videoAckInterval=-1;this.c2dPort=54321; this.seq=new Uint8Array(256); this.connected=false;
     this.lastRx=0; this.video=null; this.speed=0; this.turn=0;
     this.deadline=0; this.jumpActiveUntil=0; this.sources=new Set(); this.videoStats={packets:0,complete:0,invalid:0,acks:0};
   }
@@ -62,7 +62,7 @@ class Sumo extends EventEmitter {
   }
   alive(){return this.connected && this.lastRx>0 && Date.now()-this.lastRx<3500;}
   async connect(){
-    this.close(); this.seq.fill(0);this.video=null;this.lastRx=0;this.jumpActiveUntil=0;this.videoStats={packets:0,complete:0,invalid:0,acks:0};
+    this.close(); this.seq.fill(0);this.video=null;this.videoAckInterval=-1;this.lastRx=0;this.jumpActiveUntil=0;this.videoStats={packets:0,complete:0,invalid:0,acks:0};
     this.udp=dgram.createSocket('udp4');
     const udp=this.udp;
     udp.on('error',err=>{this.emit('fault',err);this.close();});
@@ -91,9 +91,12 @@ class Sumo extends EventEmitter {
       const port=Number(response.c2d_port===undefined?54321:response.c2d_port);
       if(port===0)throw new Error('Sumo meldet c2d_port=0: bereits verbunden oder Sitzung noch belegt');
       if(!Number.isInteger(port)||port<1||port>65535) throw new Error('Invalid c2d port');
+      // Parrot ARSDK Protocols §5.3: negative interval means no video ACKs.
+      // Missing negotiation is treated conservatively as ACKs disabled.
+      const interval=response.arstream_max_ack_interval;
+      this.videoAckInterval=typeof interval==='number'&&Number.isFinite(interval)?interval:-1;
       this.c2dPort=port;this.connected=true;this.lastRx=0;
       this.stop();this.command(0,4,0);
-      if(this.camera)this.videoEnable();
       this.timer=setInterval(()=>{
         if(Date.now()>=this.deadline){this.speed=0;this.turn=0;}
         if(!this.alive()){this.speed=0;this.turn=0;this.deadline=0;}
@@ -134,7 +137,7 @@ class Sumo extends EventEmitter {
       this.lastRx=Date.now();
       if(f.type===4 && f.id<128)this.send(1,f.id+128,Buffer.from([f.seq]));
       if(f.id===0 && f.data.length>=8)this.send(2,1,f.data);
-      if(f.id===125 && f.type===3 && f.data.length>=5){this.videoStats.packets++;this.fragment(f.data);}
+      if(this.camera && f.id===125 && f.type===3 && f.data.length>=5){this.videoStats.packets++;this.fragment(f.data);}
       if(f.type===1&&f.id===139)this.videoStats.acks++;
       if((f.id===126||f.id===127)&&f.data.length>=4){
         const p=f.data, cmd=p.readUInt16LE(2);
@@ -150,8 +153,10 @@ class Sumo extends EventEmitter {
     if(!count||count>128||idx>=count)return;
     if(!this.video||this.video.num!==num||this.video.count!==count)this.video={num,count,parts:Array(count).fill(null),ack:Buffer.alloc(16),emitted:false};
     const v=this.video;v.parts[idx]=p.subarray(5);v.ack[idx>>3]|=1<<(idx%8);
-    const ack=Buffer.alloc(18);ack.writeUInt16LE(num);v.ack.copy(ack,2,8,16);v.ack.copy(ack,10,0,8);
-    this.send(2,13,ack);
+    if(this.videoAckInterval>=0){
+      const ack=Buffer.alloc(18);ack.writeUInt16LE(num);v.ack.copy(ack,2,8,16);v.ack.copy(ack,10,0,8);
+      this.send(2,13,ack);
+    }
     if(!v.emitted&&v.parts.every(Buffer.isBuffer)){
       v.emitted=true;const jpg=Buffer.concat(v.parts);
       const start=jpg.indexOf(Buffer.from([255,216])), end=jpg.lastIndexOf(Buffer.from([255,217]));
