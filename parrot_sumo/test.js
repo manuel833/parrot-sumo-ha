@@ -1,0 +1,59 @@
+'use strict';
+const {test}=require('node:test');
+const assert=require('node:assert/strict');
+const {Sumo,frames}=require('./transport');
+test('ARNETWORK frame header and multiple frames',()=>{
+  const s=new Sumo('127.0.0.1');
+  const a=s.packet(2,10,Buffer.from([3,0,0,0,1,20,0]));
+  const b=s.packet(4,126,Buffer.from([0,5,1,0,77]));
+  assert.equal(a.length,14);assert.deepEqual(frames(Buffer.concat([a,b])).map(f=>f.id),[10,126]);
+  assert.equal(frames(a.subarray(0,10)).length,0);
+});
+test('battery, pong, ACK, JPEG reassembly and duplicate fragment handling',()=>{
+  const s=new Sumo('127.0.0.1');s.connected=true;
+  const sent=[];s.send=(type,id,data)=>sent.push([type,id,Buffer.from(data)]);
+  let battery;const photos=[];
+  s.on('battery',n=>battery=n);s.on('jpeg',x=>photos.push(x));
+  s.receive(s.packet(4,126,Buffer.from([0,5,1,0,77])));
+  assert.equal(battery,77);assert.equal(sent[0][1],254);
+  s.receive(s.packet(2,0,Buffer.alloc(8)));assert.equal(sent[1][1],1);
+  const a=Buffer.from([0,0,0,0,2,255,216,1]),b=Buffer.from([0,0,0,1,2,2,255,217]);
+  s.receive(s.packet(3,125,b));s.receive(s.packet(3,125,a));s.receive(s.packet(3,125,b));
+  assert.equal(photos.length,1);assert.deepEqual(photos[0],Buffer.from([255,216,1,2,255,217]));
+  assert.equal(sent.at(-1)[1],13);
+});
+test('motion bounded, zero on stop, no drive without telemetry',()=>{
+  const s=new Sumo('127.0.0.1');s.connected=true;
+  const cmds=[];s.command=(...args)=>cmds.push(args);
+  assert.equal(s.drive(100,0,10000),false);
+  s.lastRx=Date.now();assert.equal(s.drive(100,-100,10000),true);
+  assert.equal(s.speed,40);assert.equal(s.turn,-40);assert.ok(s.deadline-Date.now()<=700);
+  s.stop();assert.deepEqual(cmds.at(-1)[3],Buffer.from([0,0,0]));
+});
+test('TCP discovery + UDP telemetry + automatic stop against simulated Sumo',async(t)=>{
+  const net=require('node:net'),dgram=require('node:dgram');
+  const udp=dgram.createSocket('udp4');
+  const tcp=net.createServer();
+  const s=new Sumo('127.0.0.1',{receivePort:43219,camera:true});
+  t.after(()=>{s.close();try{udp.close();}catch{}tcp.close();});
+  await new Promise((resolve,reject)=>{udp.once('error',reject);udp.bind(0,'127.0.0.1',resolve);});
+  const received=[];
+  udp.on('message',msg=>{
+    received.push(...frames(msg));
+    if(received.length===1)udp.send(s.packet(4,126,Buffer.from([0,5,1,0,66])),s.receivePort,'127.0.0.1');
+  });
+  tcp.on('connection',socket=>socket.on('data',msg=>{
+    assert.equal(JSON.parse(msg.toString().replace(/\0/g,'')).d2c_port,'43219');
+    socket.end(JSON.stringify({status:0,c2d_port:udp.address().port})+'\0');
+  }));
+  await new Promise((resolve,reject)=>{tcp.once('error',reject);tcp.listen(0,'127.0.0.1',resolve);});
+  s.discoveryPort=tcp.address().port;
+  await s.connect();
+  await new Promise(r=>setTimeout(r,150));
+  assert.equal(s.alive(),true);
+  assert.equal(s.drive(20,0,100),true);
+  await new Promise(r=>setTimeout(r,250));
+  const pcmds=received.filter(f=>f.id===10&&f.data.length===7&&f.data[0]===3);
+  assert.ok(pcmds.some(f=>f.data[5]===20));
+  assert.equal(pcmds.at(-1).data[5],0);
+});

@@ -1,0 +1,146 @@
+'use strict';
+const fs=require('node:fs');
+const http=require('node:http');
+const net=require('node:net');
+const mqtt=require('mqtt');
+const {Sumo}=require('./transport');
+const VERSION='0.1.0', ID='parrot_sumo', BASE='parrot_sumo';
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,camera_enabled:true,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
+if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
+if(!Number.isInteger(cfg.drive_ms)||cfg.drive_ms<100||cfg.drive_ms>700)throw Error('drive_ms: 100–700');
+if(!Number.isInteger(cfg.mjpeg_port)||cfg.mjpeg_port<0||cfg.mjpeg_port>65535)throw Error('mjepg_port ungültig');
+let mqttClient, exiting=false, online=false, speed=20, battery=null, posture=null, alert=null, lastFrame=0, lastPub=0, jpeg=null;
+const streams=new Set(), retained=new Map();
+const robot=new Sumo(cfg.sumo_ip,{camera:cfg.camera_enabled});
+function pub(path,value,retain=true){
+  if(!mqttClient?.connected)return;
+  const payload=Buffer.isBuffer(value)?value:String(value);
+  if(retain && retained.get(path)===payload)return;
+  if(retain)retained.set(path,payload);
+  mqttClient.publish(BASE+'/'+path,payload,{qos:retain?1:0,retain});
+}
+function available(){
+  pub('bridge','online');pub('robot',online?'online':'offline');
+  pub('drive',online&&cfg.enable_drive?'online':'offline');
+  pub('jump',online&&cfg.enable_drive&&cfg.enable_jump&&posture===1&&battery!==null&&battery>=30&&alert!==1&&alert!==2?'online':'offline');
+  pub('camera_status',online&&cfg.camera_enabled&&Date.now()-lastFrame<5000?'online':'offline');
+}
+const dev={identifiers:[ID],name:'Parrot Sumo',manufacturer:'Parrot',model:'Jumping Sumo',sw_version:VERSION};
+function discover(){
+  retained.clear();
+  const av=(...paths)=>paths.map(path=>({topic:BASE+'/'+path,payload_available:'online',payload_not_available:'offline'}));
+  function entity(domain,id,name,extra,paths=['bridge','robot']){
+    const unique_id=ID+'_'+id;
+    const payload={name,unique_id,default_entity_id:domain+'.'+unique_id,device:dev,availability:av(...paths),availability_mode:'all',...extra};
+    mqttClient.publish('homeassistant/'+domain+'/'+unique_id+'/config',JSON.stringify(payload),{retain:true,qos:1});
+  }
+  entity('binary_sensor','online','Verbindung',{device_class:'connectivity',state_topic:BASE+'/online',payload_on:'ON',payload_off:'OFF',entity_category:'diagnostic'},['bridge']);
+  entity('sensor','battery','Akku',{device_class:'battery',unit_of_measurement:'%',state_class:'measurement',state_topic:BASE+'/battery'});
+  entity('sensor','posture','Position',{state_topic:BASE+'/posture',icon:'mdi:robot'});
+  entity('number','speed','Geschwindigkeit',{command_topic:BASE+'/cmd/speed',state_topic:BASE+'/speed',min:10,max:40,step:5,mode:'slider',unit_of_measurement:'%',icon:'mdi:speedometer'},['bridge','drive']);
+  entity('camera','camera','Kamera',{topic:BASE+'/jpeg'},['bridge','camera_status']);
+  for(const [id,name,icon,paths] of [
+    ['forward','Vorwärts','mdi:arrow-up-bold',['bridge','drive']],
+    ['backward','Rückwärts','mdi:arrow-down-bold',['bridge','drive']],
+    ['left','Links','mdi:arrow-left-bold',['bridge','drive']],
+    ['right','Rechts','mdi:arrow-right-bold',['bridge','drive']],
+    ['stop','STOP','mdi:stop-circle',['bridge','robot']],
+    ['jump_high','Hoch springen','mdi:arrow-up-bold-box',['bridge','jump']],
+    ['jump_long','Weit springen','mdi:arrow-right-bold-box',['bridge','jump']]
+  ])entity('button',id,name,{command_topic:BASE+'/cmd/'+id,payload_press:'PRESS',icon},paths);
+  pub('online',online?'ON':'OFF');pub('speed',speed);pub('battery',battery??'None');pub('posture',['Stehend','Jumper','Kicker','Blockiert'][posture]||'Unbekannt');available();
+}
+robot.on('fault',e=>console.error('UDP:',e.message));
+robot.on('battery',n=>{battery=n;pub('battery',n);available();});
+robot.on('posture',n=>{posture=n;pub('posture',['Stehend','Jumper','Kicker','Blockiert'][n]||'Unbekannt');available();});
+robot.on('alert',n=>{alert=n;if(n===1||n===2)robot.stop();available();});
+robot.on('jpeg',frame=>{
+  jpeg=frame;lastFrame=Date.now();
+  if(lastFrame-lastPub>=500){
+    lastPub=lastFrame;pub('jpeg',frame,false);
+  }
+  for(const res of streams){
+    if(res.writableLength>512*1024)continue;
+    res.write('--sumoframe\r\nContent-Type: image/jpeg\r\nContent-Length: '+frame.length+'\r\n\r\n');
+    res.write(frame);res.write('\r\n');
+  }
+});
+function command(topic,buf,packet){
+  if(topic==='homeassistant/status'){if(buf.toString()==='online')discover();return;}
+  if(packet.retain)return; // A previous retained vehicle command must never execute.
+  const key=topic.slice((BASE+'/cmd/').length);
+  if(!topic.startsWith(BASE+'/cmd/'))return;
+  const val=buf.toString();
+  if(key==='stop'&&val==='PRESS'){robot.cancel();return;}
+  if(!robot.alive()||!online||!cfg.enable_drive)return;
+  if(key==='speed'){const n=Number(val);if(Number.isFinite(n)&&n>=10&&n<=40){speed=Math.round(n);pub('speed',speed);}return;}
+  if(val!=='PRESS'||alert===1||alert===2)return;
+  const directions={forward:[speed,0],backward:[-speed,0],left:[0,-speed],right:[0,speed]};
+  if(Object.hasOwn(directions,key))robot.drive(...directions[key],cfg.drive_ms);
+  else if(cfg.enable_jump&&posture===1&&battery!==null&&battery>=30&&(key==='jump_high'||key==='jump_long')){
+    robot.jump(key==='jump_high');
+  }
+}
+async function mqttConfig(){
+  if(cfg.mqtt_host)return {protocol:cfg.mqtt_tls?'mqtts':'mqtt',host:cfg.mqtt_host,port:cfg.mqtt_port,username:cfg.mqtt_user,password:cfg.mqtt_password};
+  const token=process.env.SUPERVISOR_TOKEN;
+  if(!token)throw Error('Kein Supervisor-Token: MQTT-Host manuell konfigurieren.');
+  const response=await fetch('http://supervisor/services/mqtt',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(10000)});
+  if(!response.ok)throw Error('Supervisor MQTT service HTTP '+response.status);
+  const {data}=await response.json();
+  if(!data?.host)throw Error('MQTT-Dienst nicht gefunden. Mosquitto starten oder MQTT-Host manuell angeben.');
+  return {protocol:data.ssl?'mqtts':'mqtt',host:data.host,port:data.port||1883,username:data.username,password:data.password};
+}
+async function main(){
+  let options;
+  while(!exiting&&!options){try{options=await mqttConfig();}catch(e){console.error(e.message);await sleep(5000);}}
+  if(exiting)return;
+  mqttClient=mqtt.connect({protocol:'mqtt',...options,clientId:'ha_parrot_sumo_bridge',clean:true,reconnectPeriod:3000,keepalive:15,queueQoSZero:false,will:{topic:BASE+'/bridge',payload:'offline',qos:1,retain:true}});
+  mqttClient.on('connect',()=>{
+    console.log('MQTT verbunden:',options.host);robot.stop();
+    mqttClient.subscribe([BASE+'/cmd/+','homeassistant/status'],{qos:0});discover();
+  });
+  mqttClient.on('message',command);
+  mqttClient.on('offline',()=>robot.cancel());
+  mqttClient.on('close',()=>robot.cancel());
+  mqttClient.on('error',e=>console.error('MQTT:',e.message));
+  if(cfg.camera_enabled&&cfg.mjpeg_port>0){
+    const server=http.createServer((req,res)=>{
+      if(req.url==='/snapshot.jpg'&&jpeg&&Date.now()-lastFrame<5000){res.writeHead(200,{'Content-Type':'image/jpeg','Cache-Control':'no-store'});return res.end(jpeg);}
+      if(req.url!=='/stream.mjpg'){res.writeHead(404);return res.end();}
+      if(streams.size>=4){res.writeHead(503);return res.end();}
+      res.writeHead(200,{'Content-Type':'multipart/x-mixed-replace; boundary=sumoframe','Cache-Control':'no-store'});
+      streams.add(res);res.on('close',()=>streams.delete(res));res.on('error',()=>streams.delete(res));
+    });
+    server.on('error',e=>console.error('MJPEG:',e.message));server.listen(cfg.mjpeg_port,'0.0.0.0',()=>console.log('MJPEG auf HA-IP:'+cfg.mjpeg_port+'/stream.mjpg (nur LAN; ohne Authentifizierung)'));
+  }
+  while(!exiting){
+    try{
+      battery=null;posture=null;alert=null;lastFrame=0;jpeg=null;pub('battery','None');pub('posture','Unbekannt');
+      console.log('Verbinde Sumo an',cfg.sumo_ip+':44444');
+      await robot.connect();
+      const until=Date.now()+10000;
+      while(!exiting&&!robot.alive()&&Date.now()<until)await sleep(250);
+      if(!robot.alive())throw Error('Keine ARSDK UDP-Telemetrie; Port 43210 prüfen.');
+      online=true;console.log('Sumo ARSDK verbunden, UDP-Port',robot.c2dPort);
+      pub('online','ON');available();
+      let refresh=0;
+      while(!exiting&&robot.alive()){
+        if(Date.now()-refresh>=15000){robot.command(0,4,0);if(cfg.camera_enabled&&Date.now()-lastFrame>5000)robot.command(3,18,0,Buffer.from([1]));refresh=Date.now();}
+        available();await sleep(1000);
+      }
+    }catch(e){console.error('Sumo:',e.message);}
+    finally{online=false;robot.close();pub('online','OFF');available();for(const res of streams)res.end();streams.clear();}
+    if(!exiting)await sleep(3000);
+  }
+}
+async function shutdown(){
+  if(exiting)return;exiting=true;
+  robot.cancel();await sleep(150);robot.close();online=false;
+  pub('online','OFF');pub('robot','offline');pub('bridge','offline');
+  if(mqttClient){mqttClient.end(false,{},()=>process.exit(0));setTimeout(()=>process.exit(0),1000).unref();}
+  else process.exit(0);
+}
+process.on('SIGTERM',shutdown);process.on('SIGINT',shutdown);
+main().catch(e=>{console.error(e.message);process.exit(1);});

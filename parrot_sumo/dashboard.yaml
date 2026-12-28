@@ -1,0 +1,100 @@
+type: vertical-stack
+cards:
+  - type: picture-entity
+    entity: camera.parrot_sumo_camera
+    name: Parrot Jumping Sumo
+    show_state: false
+    show_name: true
+    camera_view: auto
+  - type: horizontal-stack
+    cards:
+      - type: tile
+        entity: sensor.parrot_sumo_battery
+        name: Akku
+      - type: tile
+        entity: binary_sensor.parrot_sumo_online
+        name: Verbindung
+  - type: tile
+    entity: number.parrot_sumo_speed
+    name: Geschwindigkeit
+    features:
+      - type: numeric-input
+        style: slider
+  - type: grid
+    columns: 3
+    square: false
+    cards:
+      - type: button
+        entity: button.parrot_sumo_left
+        name: Links
+        icon: mdi:arrow-left-bold
+        show_state: false
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.parrot_sumo_left
+      - type: button
+        entity: button.parrot_sumo_forward
+        name: Vorwärts
+        icon: mdi:arrow-up-bold
+        show_state: false
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.parrot_sumo_forward
+      - type: button
+        entity: button.parrot_sumo_right
+        name: Rechts
+        icon: mdi:arrow-right-bold
+        show_state: false
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.parrot_sumo_right
+      - type: button
+        entity: button.parrot_sumo_jump_high
+        name: Hoch springen
+        icon: mdi:arrow-up-bold-box
+        show_state: false
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.parrot_sumo_jump_high
+          confirmation:
+            text: Springen wirklich auslösen?
+      - type: button
+        entity: button.parrot_sumo_backward
+        name: Rückwärts
+        icon: mdi:arrow-down-bold
+        show_state: false
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.parrot_sumo_backward
+      - type: button
+        entity: button.parrot_sumo_jump_long
+        name: Weit springen
+        icon: mdi:arrow-right-bold-box
+        show_state: false
+        tap_action:
+          action: perform-action
+          perform_action: button.press
+          target:
+            entity_id: button.parrot_sumo_jump_long
+          confirmation:
+            text: Springen wirklich auslösen?
+  - type: tile
+    entity: button.parrot_sumo_stop
+    name: STOP
+    icon: mdi:stop-circle
+    color: red
+    tap_action:
+      action: perform-action
+      perform_action: button.press
+      target:
+        entity_id: button.parrot_sumo_stop

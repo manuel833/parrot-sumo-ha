@@ -1,0 +1,37 @@
+name: Parrot Jumping Sumo
+version: "0.1.0"
+slug: parrot_sumo
+description: Lokale MQTT-Bridge für Parrot Jumping Sumo (ARSDK 3)
+arch:
+  - amd64
+  - aarch64
+startup: application
+boot: auto
+init: true
+host_network: true
+services:
+  - mqtt:want
+options:
+  sumo_ip: "192.168.2.1"
+  enable_drive: false
+  enable_jump: false
+  camera_enabled: true
+  mjpeg_port: 0
+  drive_ms: 450
+  mqtt_host: ""
+  mqtt_port: 1883
+  mqtt_tls: false
+  mqtt_user: ""
+  mqtt_password: ""
+schema:
+  sumo_ip: str
+  enable_drive: bool
+  enable_jump: bool
+  camera_enabled: bool
+  mjpeg_port: int(0,65535)
+  drive_ms: int(100,700)
+  mqtt_host: str
+  mqtt_port: port
+  mqtt_tls: bool
+  mqtt_user: str
+  mqtt_password: password
