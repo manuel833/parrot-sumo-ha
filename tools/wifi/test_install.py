@@ -81,7 +81,8 @@ class WifiConfigTests(unittest.TestCase):
             calls=[]
             def fake_call(t, command):
                 calls.append(command)
-                command=command.replace(install.DIR, str(root))
+                command=command.replace(install.DIR, str(root)).replace(install.FLAG, str(root/"enabled"))
+                command=command.replace("/bin/busybox mv -f ", "mv -f ")
                 if command.startswith("base64 -d "):
                     parts=shlex.split(command)
                     Path(parts[4]).write_bytes(base64.b64decode(Path(parts[2]).read_bytes()))
@@ -90,7 +91,7 @@ class WifiConfigTests(unittest.TestCase):
                 if command.startswith("md5sum "):
                     f=Path(shlex.split(command)[1])
                     return hashlib.md5(f.read_bytes()).hexdigest()+"  "+str(f)
-                if command=="sync": return ""
+                if command in ("sync", "sync; echo 3 > /proc/sys/vm/drop_caches"): return ""
                 proc=subprocess.run(["sh","-c",command],capture_output=True,text=True,check=True)
                 return proc.stdout
             with patch.object(install,"call",side_effect=fake_call):
@@ -99,10 +100,45 @@ class WifiConfigTests(unittest.TestCase):
             for name,body in scripts.items():
                 self.assertEqual((root/name).read_bytes(),body.encode())
                 self.assertEqual((root/(name+".previous")).read_bytes(),b"old script")
-            moves=[c for c in calls if c.startswith("mv ") and ".previous.new" not in c]
-            self.assertTrue(moves[-1].endswith("/start-hook.sh"))
+            moves=[c for c in calls if c.startswith("/bin/busybox mv -f ")]
+            self.assertTrue(moves[-1].endswith("/start-hook.sh </dev/null"))
             self.assertLess(max(i for i,c in enumerate(calls) if c.startswith("sh -n ")),
                             min(i for i,c in enumerate(calls) if c in moves))
+            self.assertFalse(any(install.CONF in c for c in calls))
+
+    def test_ap_retry_reuses_staged_files_without_any_rename(self):
+        import hashlib
+        import shlex
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            scripts=install.script_set()
+            for name, body in scripts.items():
+                (root/name).write_bytes(b"old script")
+                (root/(name+".new")).write_text(body)
+                (root/(name+".previous")).write_bytes(b"original backup")
+            # Simulate one completed activation from an earlier interrupted retry.
+            (root/"clientmode.script").write_text(scripts["clientmode.script"])
+            calls=[]
+            def fake_call(t, command):
+                calls.append(command)
+                command=command.replace(install.DIR, str(root)).replace(install.FLAG, str(root/"enabled"))
+                if command.startswith("md5sum "):
+                    f=Path(shlex.split(command)[1])
+                    return hashlib.md5(f.read_bytes()).hexdigest()+"  "+str(f)
+                if command in ("sync", "sync; echo 3 > /proc/sys/vm/drop_caches"): return ""
+                if " mv " in command or command.startswith("mv "):
+                    raise AssertionError("AP retry must not use mv")
+                if command.startswith("base64 -d "):
+                    raise AssertionError("Already verified staging should be reused")
+                return subprocess.run(["sh","-c",command],capture_output=True,text=True,check=True).stdout
+            with patch.object(install,"call",side_effect=fake_call):
+                install.stage_scripts(None,require_previous=False)
+                self.assertEqual(install.installed_version(None),install.WIFI_VERSION)
+            for name, body in scripts.items():
+                self.assertEqual((root/name).read_text(),body)
+                self.assertEqual((root/(name+".previous")).read_bytes(),b"original backup")
+            self.assertFalse((root/"clientmode.script.before-retry").exists())
+            self.assertEqual((root/"connect.sh.before-retry").read_bytes(),b"old script")
             self.assertFalse(any(install.CONF in c for c in calls))
 
     def test_missing_enable_flag_reports_recovery_instead_of_generic_test_failure(self):

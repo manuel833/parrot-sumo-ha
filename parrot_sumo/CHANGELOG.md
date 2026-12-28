@@ -1,3 +1,7 @@
+## 0.2.2
+- AP recovery no longer uses `mv`: verifies and copies staged scripts while the startup hook is disabled. Resumes partial transfers and preserves the first backup.
+- Enabled Wi-Fi upgrades use noninteractive BusyBox rename and reclaim cache before activation. Wi-Fi script version remains 0.2.1.
+
 ## 0.2.1
 - Mobile-first controller layout, larger touch controls, expanded camera/fullscreen mode and collapsible tricks.
 - Visible WLAN maintenance panel with actual installed/available script versions, check action, progress and meaningful error messages.

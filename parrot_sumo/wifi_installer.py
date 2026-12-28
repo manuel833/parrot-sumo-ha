@@ -55,7 +55,7 @@ def call(t, s, quiet=False):
     n, m, result = t.expect([re.compile(key.encode() + rb":(\d+)[\r\n]+")], 20)
     if n < 0:
         print("Fehler beim Telnet-Befehl:", s.split()[0])
-        if s in ("cat /proc/cpuinfo", "id"):
+        if s in ("cat /proc/cpuinfo", "id") or s.startswith("/bin/busybox mv -f "):
             print(repr(result[-800:]))
         raise RuntimeError("Keine Befehlsbestätigung; Original-WLAN bei Bedarf durch Neustart wiederherstellen.")
     if int(m.group(1)):
@@ -440,39 +440,73 @@ def preflight(t, require_enabled=True):
         call(t, "grep -Fq SUMO_PEAP_DEBUG_HOOK " + DEBUG)
 
 def stage_scripts(t, require_previous=True):
-    """Transfer small scripts over the existing Telnet shell, no FTP daemon.
-    Check hashes and syntax before replacing, preserve backups, verify live files."""
+    """Resume a partially completed transfer, preserving verified old scripts.
+
+    In AP recovery the enable flag is absent, so no boot hook consumes the
+    files. Use verified copies there to avoid the stock mv implementation.
+    For an enabled installation, use noninteractive atomic BusyBox renames.
+    """
     scripts = script_set()
+    pending = {}
     for i, (name, body) in enumerate(scripts.items()):
         path = DIR + "/" + name
-        update_step(20 + i * 15, "Übertrage " + name)
         expected = hashlib.md5(body.encode()).hexdigest()
-        encoded = base64.b64encode(body.encode()).decode("ascii")
+        if exists(t, path) and remote_hash(t, path) == expected:
+            update_step(20 + i * 15, name + " bereits aktuell")
+            if not exists(t, path, "-x"):
+                call(t, "chmod 700 " + path)
+            continue
+        pending[name] = expected
         stage = path + ".new"
-        buf = path + ".b64"
-        call(t, "umask 077; : > " + buf)
-        for start in range(0, len(encoded), 384):
-            call(t, "echo " + shlex.quote(encoded[start:start+384]) + " >> " + buf)
-        call(t, "base64 -d " + buf + " > " + stage + " && rm -f " + buf)
+        if exists(t, stage) and remote_hash(t, stage) == expected:
+            update_step(20 + i * 15, name + " bereits übertragen")
+        else:
+            update_step(20 + i * 15, "Übertrage " + name)
+            encoded = base64.b64encode(body.encode()).decode("ascii")
+            buf = path + ".b64"
+            call(t, "umask 077; : > " + buf)
+            for start in range(0, len(encoded), 384):
+                call(t, "echo " + shlex.quote(encoded[start:start+384]) + " >> " + buf)
+            call(t, "base64 -d " + buf + " > " + stage + " && rm -f " + buf)
         if remote_hash(t, stage) != expected:
             raise RuntimeError("Upload-Prüfsumme falsch: " + name)
         call(t, "sh -n " + stage)
         call(t, "chmod 700 " + stage)
     update_step(65, "Sichere bisherige Startskripte")
-    for name in scripts:
+    call(t, "sync; echo 3 > /proc/sys/vm/drop_caches")
+    for name in pending:
         path = DIR + "/" + name
         if exists(t, path):
             old_hash = remote_hash(t, path)
-            call(t, "cat " + path + " > " + path + ".previous.new")
-            if remote_hash(t, path + ".previous.new") != old_hash:
+            backup = path + ".previous"
+            if exists(t, backup):
+                if remote_hash(t, backup) == old_hash:
+                    continue
+                # Preserve the original backup across an interrupted retry.
+                backup = path + ".before-retry"
+            if not exists(t, backup) or remote_hash(t, backup) != old_hash:
+                call(t, "cat " + path + " > " + backup)
+            if remote_hash(t, backup) != old_hash:
                 raise RuntimeError("Sicherung fehlgeschlagen: " + name)
-            call(t, "mv " + path + ".previous.new " + path + ".previous")
         elif require_previous:
             raise RuntimeError("Bisheriges Startskript fehlt: " + name)
     update_step(80, "Aktiviere überprüfte Skripte")
-    for name in scripts:
+    call(t, "sync; echo 3 > /proc/sys/vm/drop_caches")
+    if not require_previous and exists(t, FLAG):
+        raise RuntimeError("WLAN-Autostart wurde aktiviert; AP-Recovery abgebrochen.")
+    for name, expected in pending.items():
         path = DIR + "/" + name
-        call(t, "mv " + path + ".new " + path)
+        if require_previous:
+            # Bypass aliases and overwrite prompts; keep atomic replacement
+            # while the permanent startup hook is enabled.
+            call(t, "/bin/busybox mv -f " + path + ".new " + path + " </dev/null")
+        else:
+            # The stock AP recovery has no active boot hook. Do not rely on mv
+            # at all on this path; the checked staging file remains recoverable.
+            call(t, "cat " + path + ".new > " + path)
+            call(t, "chmod 700 " + path)
+        if remote_hash(t, path) != expected:
+            raise RuntimeError("Aktivierungsprüfung fehlgeschlagen: " + name)
     update_step(90, "Prüfe installierte Dateien")
     for name, body in scripts.items():
         if remote_hash(t, DIR + "/" + name) != hashlib.md5(body.encode()).hexdigest():

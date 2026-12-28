@@ -7,7 +7,7 @@ const {parseDrive}=require('./control');
 const {runWifiCommand,WIFI_VERSION}=require('./maintenance');
 const mqtt=require('mqtt');
 const {Sumo,retryDelay}=require('./transport');
-const VERSION='0.2.1', ID='parrot_sumo', BASE='parrot_sumo';
+const VERSION='0.2.2', ID='parrot_sumo', BASE='parrot_sumo';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,enable_tricks:false,enable_maintenance:false,camera_enabled:false,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
 if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
