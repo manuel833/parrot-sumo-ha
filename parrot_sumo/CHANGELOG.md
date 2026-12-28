@@ -1,3 +1,8 @@
+## 0.1.3
+- Separate normal driving stop from emergency jump motor stop; normal release sends zero speed and turn only.
+- Cancel an active jump only on intentional stop or connection loss.
+- Log new drive commands and alert-state changes for diagnosis.
+
 ## 0.1.2
 - Request video on reliable ARNETWORK channel 11, matching SumoPy.
 - Add camera packet/ACK/frame diagnostics and trim JPEG padding.

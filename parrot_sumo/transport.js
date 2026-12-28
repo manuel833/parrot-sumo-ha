@@ -21,7 +21,7 @@ class Sumo extends EventEmitter {
     this.receivePort=options.receivePort||43210; this.camera=options.camera!==false;
     this.c2dPort=54321; this.seq=new Uint8Array(256); this.connected=false;
     this.lastRx=0; this.video=null; this.speed=0; this.turn=0;
-    this.deadline=0; this.sources=new Set(); this.videoStats={packets:0,complete:0,invalid:0,acks:0};
+    this.deadline=0; this.jumpActiveUntil=0; this.sources=new Set(); this.videoStats={packets:0,complete:0,invalid:0,acks:0};
   }
   packet(type,id,data) {
     const h=Buffer.alloc(7);
@@ -49,11 +49,20 @@ class Sumo extends EventEmitter {
     this.pcmd(this.speed,this.turn); return true;
   }
   stop() {this.speed=0;this.turn=0;this.deadline=0;this.pcmd(0,0);}
-  jump(high) {if(!this.alive())return;this.stop();const b=Buffer.alloc(4);b.writeUInt32LE(high?1:0);this.command(3,2,3,b);}
-  cancel(){this.stop();this.command(3,2,0);this.command(3,2,1);const b=Buffer.alloc(4);this.command(3,2,4,b);}
+  jump(high) {if(!this.alive())return;this.stop();this.jumpActiveUntil=Date.now()+20000;const b=Buffer.alloc(4);b.writeUInt32LE(high?1:0);this.command(3,2,3,b,true);}
+  cancel(){
+    this.stop();
+    // Ordinary release must only send neutral PCMD. The emergency jump
+    // motor stop is not a driving brake and must not run after each pulse.
+    if(Date.now()>=this.jumpActiveUntil)return;
+    this.jumpActiveUntil=0;
+    this.send(4,12,Buffer.from([3,2,0,0]));
+    this.command(3,2,1,Buffer.alloc(0),true);
+    this.command(3,2,4,Buffer.alloc(4),true);
+  }
   alive(){return this.connected && this.lastRx>0 && Date.now()-this.lastRx<3500;}
   async connect(){
-    this.close(); this.seq.fill(0);this.video=null;this.lastRx=0;this.videoStats={packets:0,complete:0,invalid:0,acks:0};
+    this.close(); this.seq.fill(0);this.video=null;this.lastRx=0;this.jumpActiveUntil=0;this.videoStats={packets:0,complete:0,invalid:0,acks:0};
     this.udp=dgram.createSocket('udp4');
     const udp=this.udp;
     udp.on('error',err=>{this.emit('fault',err);this.close();});

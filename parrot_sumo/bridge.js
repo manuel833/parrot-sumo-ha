@@ -4,7 +4,7 @@ const http=require('node:http');
 const net=require('node:net');
 const mqtt=require('mqtt');
 const {Sumo}=require('./transport');
-const VERSION='0.1.2', ID='parrot_sumo', BASE='parrot_sumo';
+const VERSION='0.1.3', ID='parrot_sumo', BASE='parrot_sumo';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const cfg={sumo_ip:'192.168.2.1',enable_drive:false,enable_jump:false,camera_enabled:true,mjpeg_port:0,drive_ms:450,mqtt_host:'',mqtt_port:1883,mqtt_tls:false,mqtt_user:'',mqtt_password:'',...JSON.parse(fs.readFileSync(process.env.SUMO_CONFIG||'/data/options.json','utf8'))};
 if(net.isIP(cfg.sumo_ip)!==4)throw Error('sumo_ip muss eine IPv4-Adresse sein');
@@ -54,7 +54,7 @@ function discover(){
 robot.on('fault',e=>console.error('UDP:',e.message));
 robot.on('battery',n=>{battery=n;pub('battery',n);available();});
 robot.on('posture',n=>{posture=n;pub('posture',['Stehend','Jumper','Kicker','Blockiert'][n]||'Unbekannt');available();});
-robot.on('alert',n=>{alert=n;if(n===1||n===2)robot.stop();available();});
+robot.on('alert',n=>{if(alert!==n)console.log('Sumo Warnstatus:',n);alert=n;if(n===1||n===2)robot.stop();available();});
 robot.on('videoState',state=>console.log('Kamera ARSDK Status:',state));
 robot.on('jpeg',frame=>{
   if(!lastFrame)console.log('Erstes JPEG empfangen:',frame.length,'Bytes');
@@ -79,7 +79,10 @@ function command(topic,buf,packet){
   if(key==='speed'){const n=Number(val);if(Number.isFinite(n)&&n>=10&&n<=40){speed=Math.round(n);pub('speed',speed);}return;}
   if(val!=='PRESS'||alert===1||alert===2)return;
   const directions={forward:[speed,0],backward:[-speed,0],left:[0,-speed],right:[0,speed]};
-  if(Object.hasOwn(directions,key))robot.drive(...directions[key],cfg.drive_ms);
+  if(Object.hasOwn(directions,key)){
+    if(robot.deadline<Date.now()||robot.speed!==directions[key][0]||robot.turn!==directions[key][1])console.log('Fahrbefehl:',key,speed+'%',cfg.drive_ms+'ms');
+    robot.drive(...directions[key],cfg.drive_ms);
+  }
   else if(cfg.enable_jump&&posture===1&&battery!==null&&battery>=30&&(key==='jump_high'||key==='jump_long')){
     robot.jump(key==='jump_high');
   }

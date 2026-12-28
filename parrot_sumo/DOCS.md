@@ -1,6 +1,6 @@
 # Parrot Jumping Sumo für Home Assistant OS
 
-Version 0.1.2 – lokale Home-Assistant-App für den originalen Jumping Sumo.
+Version 0.1.3 – lokale Home-Assistant-App für den originalen Jumping Sumo.
 Die App läuft in HA OS, nicht auf dem Roboter. Kein erneutes Flashen nötig.
 Standard-IP 192.168.2.1. Bei Heimnetz-Umbau die tatsächliche IP eintragen.
 Bei einem Heimnetz-Umbau am Router möglichst eine DHCP-Reservierung einrichten.
@@ -106,4 +106,4 @@ https://developers.home-assistant.io/docs/apps/configuration/
 Getestet: Node-Syntax, ARSDK-Paketaufbau, ACK/Pong, Batterie, JPEG-Fragmente,
 TCP-Discovery und UDP-Testserver, automatischer Stopp nach Ablauf.
 Nicht getestet: echte Hardware, HA-Supervisor-Installationsbuild und tatsächliche
-MQTT-Discovery in einer realen HA-Instanz. Version 0.1.2 ist ein erster Teststand.
+MQTT-Discovery in einer realen HA-Instanz. Version 0.1.3 ist ein erster Teststand.

@@ -84,3 +84,14 @@ test('video start is acknowledged on ARNETWORK channel 11 and padded JPEG is tri
   s.receive(s.packet(3,125,Buffer.from([0,0,0,0,1,0,255,216,42,255,217,0,0])));
   assert.deepEqual(jpg,Buffer.from([255,216,42,255,217]));
 });
+
+test('ordinary drive release sends only neutral PCMD, not jump emergency commands',()=>{
+  const s=new Sumo('127.0.0.1');s.connected=true;s.lastRx=Date.now();
+  const sent=[];s.send=(type,id,data)=>sent.push([type,id,Buffer.from(data)]);
+  s.drive(20,0,450);sent.length=0;s.cancel();
+  assert.deepEqual(sent,[[2,10,Buffer.from([3,0,0,0,1,0,0])]]);
+  s.jump(true);sent.length=0;s.cancel();
+  assert.equal(sent[1][1],12);
+  sent.length=0;s.cancel();
+  assert.equal(sent.length,1);
+});
